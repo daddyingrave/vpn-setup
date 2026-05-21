@@ -24,8 +24,14 @@ in the `russia-mobile-internet-whitelist` submodule data.
 cd white-probe
 cp .env.example .env
 # Fill VSCALE_TOKEN and VSCALE_SSH_KEY_NAME.
+# Add manually rejected whitelisted IPs to false-positive.txt if needed.
 go run . -max-attempts 20
 ```
+
+`white-probe` reads `.env` automatically when run from the `white-probe/`
+directory. Exported shell variables still take precedence over `.env` values.
+The local `false-positive.txt` file is intentionally ignored by Git; use it for
+IP addresses that appear in the whitelist but fail manual testing.
 
 The helper is provider-specific. If you do not use that provider, allocate VMs
 manually and use the whitelist data only as reference material.

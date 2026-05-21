@@ -23,6 +23,78 @@ const (
 	rateLimitBackoff = 10 * time.Second
 )
 
+func loadDotenvFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	lineNumber := 0
+	for scanner.Scan() {
+		lineNumber++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return fmt.Errorf("%s:%d: expected KEY=VALUE", path, lineNumber)
+		}
+
+		key = strings.TrimSpace(key)
+		if !isEnvKey(key) {
+			return fmt.Errorf("%s:%d: invalid environment key %q", path, lineNumber, key)
+		}
+
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 {
+			quote := value[0]
+			if (quote == '\'' || quote == '"') && value[len(value)-1] == quote {
+				value = value[1 : len(value)-1]
+			}
+		}
+
+		if _, exists := os.LookupEnv(key); !exists {
+			if err := os.Setenv(key, value); err != nil {
+				return fmt.Errorf("%s:%d: set %s: %w", path, lineNumber, key, err)
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+
+	return nil
+}
+
+func isEnvKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for i, r := range key {
+		if r == '_' || ('A' <= r && r <= 'Z') || ('a' <= r && r <= 'z') {
+			continue
+		}
+		if i > 0 && '0' <= r && r <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func defaultFalsePositiveFile() string {
+	return "false-positive.txt"
+}
+
 // --- API types ---
 
 type PublicAddress struct {
@@ -373,10 +445,14 @@ func run(token string, wl *Whitelist, createReq CreateRequest, maxAttempts int) 
 }
 
 func main() {
+	if err := loadDotenvFile(".env"); err != nil {
+		log.Fatalf("Failed to load .env: %v", err)
+	}
+
 	token := flag.String("token", os.Getenv("VSCALE_TOKEN"), "vscale API token (or set VSCALE_TOKEN env)")
 	ipFile := flag.String("ipwhitelist", "../russia-mobile-internet-whitelist/ipwhitelist.txt", "path to IP whitelist file (first 3 octets matched)")
 	cidrFile := flag.String("cidrwhitelist", "../russia-mobile-internet-whitelist/cidrwhitelist.txt", "path to CIDR whitelist file")
-	falsePositiveFile := flag.String("false-positive", "../russia-mobile-internet-whitelist/false-positive.txt", "path to exact IPs that should be skipped even if they match the whitelist")
+	falsePositiveFile := flag.String("false-positive", defaultFalsePositiveFile(), "path to local exact IPs that should be skipped even if they match the whitelist")
 	makeFrom := flag.String("image", "ubuntu_22.04_64_001_master", "OS image ID")
 	rplan := flag.String("rplan", "small", "server plan (small/medium/large/huge/monster)")
 	location := flag.String("location", "spb0", "datacenter location")

@@ -23,9 +23,6 @@ RealiTLScanner/
 # White-probe local runtime artifacts
 white-probe/.env
 white-probe/white-probe
-white-probe/ipwhitelist.txt
-white-probe/cidrwhitelist.txt
-white-probe/false-positive.txt
 
 # Ansible runtime and private operator data
 ansible/*.retry
