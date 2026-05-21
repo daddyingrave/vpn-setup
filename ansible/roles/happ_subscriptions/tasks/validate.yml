@@ -5,7 +5,7 @@
       - happ_subscriptions.nginx.listen_port is number
       - happ_subscriptions.nginx.service_name | length > 0
       - happ_subscriptions.cloudflare.origin_only is boolean
-      - happ_subscriptions.cloudflare.allowed_ranges | length > 0
+      - (not happ_subscriptions.cloudflare.origin_only) or (happ_subscriptions.cloudflare.allowed_ranges | length > 0)
       - happ_subscriptions.domain | length > 0
       - happ_subscriptions.web_root | length > 0
       - happ_subscriptions.subscription_dir | length > 0

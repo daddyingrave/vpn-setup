@@ -56,10 +56,17 @@ Copy the generated YAML into the relevant public configuration:
 The validator measures certificate chain size and gives a practical hint for
 client-facing versus relay-to-exit use. It does not guarantee DPI bypass.
 
-Subscription origins are expected to sit behind Cloudflare. Ansible locks the
-origin to Cloudflare source ranges; update those ranges in
-`ansible/group_vars/subscriptions/main.yml` from Cloudflare's official list when
-Cloudflare changes them.
+Subscription origins can run in two HTTPS-only modes:
+
+- Cloudflare-protected mode: keep
+  `ansible/group_vars/subscriptions/main.yml` value
+  `subscriptions.cloudflare.origin_only: true`. Ansible restricts origin HTTPS
+  traffic to Cloudflare source ranges; update those ranges from Cloudflare's
+  official list when Cloudflare changes them.
+- Direct-origin mode: set `subscriptions.cloudflare.origin_only: false`.
+  Ansible exposes subscription HTTPS directly on the configured port and uses
+  the role-managed self-signed certificate. Clients must accept that
+  certificate model.
 
 ## Standard Workflow
 

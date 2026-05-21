@@ -153,3 +153,29 @@
     proto: tcp
     comment: "subscriptions origin: deny non-Cloudflare HTTPS"
   when: happ_subscriptions.cloudflare.origin_only
+
+- name: Remove stale Cloudflare HTTPS allow rules
+  ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    delete: true
+  loop: "{{ happ_subscriptions.cloudflare.allowed_ranges }}"
+  when: not happ_subscriptions.cloudflare.origin_only
+
+- name: Remove stale Cloudflare HTTPS deny rule
+  ufw:
+    rule: deny
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    delete: true
+  when: not happ_subscriptions.cloudflare.origin_only
+
+- name: Allow direct HTTPS traffic to subscription origin
+  ufw:
+    rule: allow
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    comment: "subscriptions origin: allow direct HTTPS"
+  when: not happ_subscriptions.cloudflare.origin_only

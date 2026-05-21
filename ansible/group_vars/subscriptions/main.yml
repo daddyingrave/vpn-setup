@@ -5,11 +5,13 @@ subscriptions:
   nginx:
     # HTTPS port used by the subscription server.
     listen_port: 443
-  # Origin access control for domains proxied through Cloudflare.
+  # Origin access control for subscription HTTPS.
   cloudflare:
-    # Restricts subscription origin traffic to Cloudflare source ranges.
+    # true: only Cloudflare source ranges may reach HTTPS.
+    # false: expose HTTPS directly with the role-managed self-signed certificate.
     origin_only: true
     # Official Cloudflare origin-facing IPv4 and IPv6 ranges.
+    # Required only when origin_only is true.
     allowed_ranges:
       - "173.245.48.0/20"
       - "103.21.244.0/22"

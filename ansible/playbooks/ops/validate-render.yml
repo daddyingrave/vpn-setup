@@ -151,6 +151,33 @@
         dest: "{{ rendered_dir }}/nginx-subscriptions.conf"
         mode: "0644"
 
+    - name: Preserve Cloudflare-origin happ_subscriptions validation input
+      ansible.builtin.set_fact:
+        happ_subscriptions_cloudflare: "{{ happ_subscriptions }}"
+
+    - name: Project direct-origin happ_subscriptions validation input
+      ansible.builtin.set_fact:
+        happ_subscriptions: "{{ happ_subscriptions_cloudflare | combine({'cloudflare': happ_subscriptions_cloudflare.cloudflare | combine({'origin_only': false})}, recursive=True) }}"
+
+    - name: Render direct-origin subscriptions Nginx config
+      ansible.builtin.template:
+        src: ../../roles/happ_subscriptions/templates/nginx.conf.j2
+        dest: "{{ rendered_dir }}/nginx-subscriptions-direct.conf"
+        mode: "0644"
+
+    - name: Assert direct-origin Nginx config keeps HTTPS and omits Cloudflare ACL
+      ansible.builtin.assert:
+        that:
+          - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is search('listen ' ~ happ_subscriptions.nginx.listen_port ~ ' ssl http2')
+          - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is not search('Only Cloudflare edge ranges')
+          - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is not search('(?m)^    allow ')
+          - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is not search('(?m)^    deny all;$')
+        fail_msg: "Direct-origin subscriptions Nginx config must remain HTTPS-only without Cloudflare allow/deny ACLs."
+
+    - name: Restore Cloudflare-origin happ_subscriptions validation input
+      ansible.builtin.set_fact:
+        happ_subscriptions: "{{ happ_subscriptions_cloudflare }}"
+
     - name: Render Happ subscription payloads
       ansible.builtin.template:
         src: ../../roles/happ_subscriptions/templates/happ-sub.json.j2
