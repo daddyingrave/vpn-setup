@@ -1,0 +1,39 @@
+---
+# Enable Xray service and verify it's running
+
+- name: Enable Xray service on boot
+  service:
+    name: "{{ xray_verify.service_name }}"
+    enabled: true
+
+- name: Start Xray service
+  service:
+    name: "{{ xray_verify.service_name }}"
+    state: started
+  register: xray_start
+  ignore_errors: true
+
+- name: Check Xray service status
+  command: systemctl is-active {{ xray_verify.service_name }}
+  register: xray_status
+  changed_when: false
+  failed_when: false
+
+- name: Get Xray logs on failure
+  command: journalctl -u {{ xray_verify.service_name }} -n 15 --no-pager
+  register: xray_logs
+  changed_when: false
+  when: xray_status.stdout != "active"
+
+- name: Show Xray status — OK
+  debug:
+    msg: "✅ Xray is running on {{ inventory_hostname }}"
+  when: xray_status.stdout == "active"
+
+- name: Fail if Xray is not running
+  fail:
+    msg: |
+      Xray failed to start on {{ inventory_hostname }}.
+      --- Last logs ---
+      {{ xray_logs.stdout }}
+  when: xray_status.stdout != "active"

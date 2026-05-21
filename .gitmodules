@@ -1,0 +1,3 @@
+[submodule "russia-mobile-internet-whitelist"]
+	path = russia-mobile-internet-whitelist
+	url = https://github.com/hxehex/russia-mobile-internet-whitelist.git

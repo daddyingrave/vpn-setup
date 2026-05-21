@@ -1,0 +1,21 @@
+---
+- name: Assert ssh_hardening role input
+  ansible.builtin.assert:
+    that:
+      - ssh_hardening.public_key_file | length > 0
+      - ssh_hardening.login_user | length > 0
+    fail_msg: "ssh_hardening must define public_key_file and login_user."
+
+- name: Check SSH public key file exists on controller
+  ansible.builtin.stat:
+    path: "{{ ssh_hardening.public_key_file }}"
+  delegate_to: localhost
+  become: false
+  register: ssh_public_key_stat
+
+- name: Assert SSH public key file exists on controller
+  ansible.builtin.assert:
+    that:
+      - ssh_public_key_stat.stat.exists
+      - ssh_public_key_stat.stat.isreg
+    fail_msg: "SSH public key file does not exist: {{ ssh_hardening.public_key_file }}"

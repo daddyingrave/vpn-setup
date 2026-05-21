@@ -1,0 +1,5 @@
+---
+- name: restart xray exit
+  ansible.builtin.service:
+    name: "{{ xray_exit.global.xray.service_name }}"
+    state: restarted

@@ -1,0 +1,25 @@
+---
+- name: Infrastructure - SSH hardening and base firewall
+  hosts: all
+  become: true
+  vars:
+    ssh_hardening:
+      public_key_file: "{{ ansible_config_file | dirname }}/../keys/vpn.pub"
+      login_user: "{{ ansible_user }}"
+    firewall:
+      ssh_port: "{{ global.ssh.port }}"
+  roles:
+    - ssh_hardening
+    - firewall
+
+- name: Infrastructure - install Xray
+  hosts: relay,exit
+  become: true
+  vars:
+    xray_install:
+      version: "{{ global.xray.version }}"
+      install_url: "{{ global.xray.install_url }}"
+      config_dir: "{{ global.xray.config_dir }}"
+      service_name: "{{ global.xray.service_name }}"
+  roles:
+    - xray_install

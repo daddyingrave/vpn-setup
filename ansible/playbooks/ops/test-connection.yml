@@ -1,0 +1,308 @@
+---
+- name: Test the live proxy chain from the local machine
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    test_config_path: /tmp/xray-test-client.json
+    test_pid_file: /tmp/xray-test-client.pid
+    streaming_rate: "800K"
+    streaming_max_time: 2
+    download_max_time: 300
+    speed_test_url: "https://hel1-speed.hetzner.com/100MB.bin"
+
+  pre_tasks:
+    - name: Assert canonical host aliases exist
+      ansible.builtin.assert:
+        that:
+          - "'relay-node' in hostvars"
+          - "'exit-node' in hostvars"
+          - hostvars['relay-node'].ansible_host is defined
+          - hostvars['exit-node'].ansible_host is defined
+        fail_msg: "Inventory must define relay-node and exit-node with ansible_host."
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Assert live test has at least one client
+      ansible.builtin.assert:
+        that:
+          - clients | length > 0
+        fail_msg: "At least one client is required for live connection testing."
+
+    - name: Select requested live test client
+      ansible.builtin.set_fact:
+        requested_test_clients: "{{ clients | selectattr('name', 'equalto', test_client_name) | list }}"
+      when: test_client_name is defined and test_client_name | length > 0
+
+    - name: Assert requested live test client exists
+      ansible.builtin.assert:
+        that:
+          - requested_test_clients | length == 1
+        fail_msg: "No unique client named `{{ test_client_name }}` exists in the selected clients file."
+      when: test_client_name is defined and test_client_name | length > 0
+
+    - name: Set live test client
+      ansible.builtin.set_fact:
+        xray_live_test_client: >-
+          {{
+            requested_test_clients[0]
+            if test_client_name is defined and test_client_name | length > 0
+            else clients[0]
+          }}
+
+    - name: Show selected live test client
+      ansible.builtin.debug:
+        msg: "Using client `{{ xray_live_test_client.name | default(xray_live_test_client.id) }}` for live connection testing."
+
+    - name: Load public global variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/all/00-global.yml"
+
+    - name: Load relay variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/relay/main.yml"
+
+    - name: Check local Xray availability
+      ansible.builtin.command: which xray
+      register: xray_bin
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if local Xray is unavailable
+      ansible.builtin.assert:
+        that:
+          - xray_bin.rc == 0
+        fail_msg: "Local `xray` binary is required to run the end-to-end connection test."
+
+    - name: Check relay Xray service status
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "{{ global.xray.service_name }}"
+      delegate_to: relay-node
+      vars:
+        ansible_connection: ssh
+      register: relay_xray_status
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if relay Xray is not active
+      ansible.builtin.assert:
+        that:
+          - relay_xray_status.stdout == 'active'
+        fail_msg: >-
+          Relay Xray service is not active on relay-node
+          (rc={{ relay_xray_status.rc }},
+          stdout={{ relay_xray_status.stdout | trim }},
+          stderr={{ relay_xray_status.stderr | trim }}).
+
+    - name: Check exit Xray service status
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "{{ global.xray.service_name }}"
+      delegate_to: exit-node
+      vars:
+        ansible_connection: ssh
+      register: exit_xray_status
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if exit Xray is not active
+      ansible.builtin.assert:
+        that:
+          - exit_xray_status.stdout == 'active'
+        fail_msg: >-
+          Exit Xray service is not active on exit-node
+          (rc={{ exit_xray_status.rc }},
+          stdout={{ exit_xray_status.stdout | trim }},
+          stderr={{ exit_xray_status.stderr | trim }}).
+
+  tasks:
+    - block:
+        - name: Project local test client context
+          ansible.builtin.set_fact:
+            xray_test_client:
+              relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+              relay: "{{ relay }}"
+              secrets:
+                relay: "{{ secrets.relay }}"
+              client: "{{ xray_live_test_client }}"
+
+        - name: Render local test client config
+          ansible.builtin.template:
+            src: ../../templates/xray-test-client.json.j2
+            dest: "{{ test_config_path }}"
+            mode: "0600"
+          vars:
+            xray_test_client: "{{ xray_test_client }}"
+
+        - name: Validate local test client config
+          ansible.builtin.command:
+            argv:
+              - "{{ xray_bin.stdout }}"
+              - run
+              - -test
+              - -c
+              - "{{ test_config_path }}"
+          register: xray_test
+          changed_when: false
+
+        - name: Start local test Xray client
+          ansible.builtin.shell: |
+            nohup xray run -c {{ test_config_path }} > /tmp/xray-test-client.log 2>&1 &
+            echo $! > {{ test_pid_file }}
+          changed_when: true
+
+        - name: Wait for local test client startup
+          ansible.builtin.pause:
+            seconds: 3
+
+        - name: Verify local test client process
+          ansible.builtin.shell: kill -0 $(cat {{ test_pid_file }}) 2>/dev/null && echo running || echo dead
+          register: xray_running
+          changed_when: false
+
+        - name: Show local test client log when startup failed
+          ansible.builtin.shell: cat /tmp/xray-test-client.log 2>/dev/null || echo "(no log)"
+          register: xray_log
+          when: xray_running.stdout == "dead"
+          changed_when: false
+
+        - name: Fail if local test client did not start
+          ansible.builtin.assert:
+            that:
+              - xray_running.stdout == 'running'
+            fail_msg: "Local test Xray client failed to start. Log: {{ xray_log.stdout }}"
+
+        - name: Full chain connectivity test
+          ansible.builtin.shell: >
+            curl -s -x socks5h://127.0.0.1:10808
+            --connect-timeout 10 --max-time 20
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download}"
+            https://www.google.com
+          register: fc_google
+          changed_when: false
+          failed_when: false
+
+        - name: Full chain YouTube test
+          ansible.builtin.shell: >
+            curl -s -x socks5h://127.0.0.1:10808
+            --connect-timeout 10 --max-time 30
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download}"
+            https://www.youtube.com
+          register: fc_youtube
+          changed_when: false
+          failed_when: false
+
+        - name: Full chain streaming test
+          ansible.builtin.shell: >
+            curl -sk -x socks5h://127.0.0.1:10808
+            --connect-timeout 15 --max-time {{ streaming_max_time }}
+            --limit-rate {{ streaming_rate }}
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download} speed=%{speed_download}"
+            {{ speed_test_url }}
+          register: fc_stream
+          changed_when: false
+          failed_when: false
+
+        - name: Full chain sustained download test
+          ansible.builtin.shell: >
+            curl -sk -x socks5h://127.0.0.1:10808
+            --connect-timeout 15 --max-time {{ download_max_time }}
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download} speed=%{speed_download}"
+            {{ speed_test_url }}
+          register: fc_download
+          changed_when: false
+          failed_when: false
+
+        - name: Hysteria connectivity test
+          ansible.builtin.shell: >
+            curl -s -x socks5h://127.0.0.1:10810
+            --connect-timeout 10 --max-time 20
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download}"
+            https://www.google.com
+          register: hy2_google
+          changed_when: false
+          failed_when: false
+          when: relay.hysteria.enabled
+
+        - name: Hysteria YouTube test
+          ansible.builtin.shell: >
+            curl -s -x socks5h://127.0.0.1:10810
+            --connect-timeout 10 --max-time 30
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download}"
+            https://www.youtube.com
+          register: hy2_youtube
+          changed_when: false
+          failed_when: false
+          when: relay.hysteria.enabled
+
+        - name: Hysteria streaming test
+          ansible.builtin.shell: >
+            curl -sk -x socks5h://127.0.0.1:10810
+            --connect-timeout 15 --max-time {{ streaming_max_time }}
+            --limit-rate {{ streaming_rate }}
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download} speed=%{speed_download}"
+            {{ speed_test_url }}
+          register: hy2_stream
+          changed_when: false
+          failed_when: false
+          when: relay.hysteria.enabled
+
+        - name: Hysteria sustained download test
+          ansible.builtin.shell: >
+            curl -sk -x socks5h://127.0.0.1:10810
+            --connect-timeout 15 --max-time {{ download_max_time }}
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s bytes=%{size_download} speed=%{speed_download}"
+            {{ speed_test_url }}
+          register: hy2_download
+          changed_when: false
+          failed_when: false
+          when: relay.hysteria.enabled
+
+        - name: Assert full chain tests passed
+          ansible.builtin.assert:
+            that:
+              - fc_google.rc == 0
+              - fc_youtube.rc == 0
+              - fc_stream.rc in [0, 28]
+              - fc_download.rc == 0
+            fail_msg: |-
+              Full-chain proxy test failed.
+              Google: {{ fc_google.stdout if fc_google.rc == 0 else fc_google.stderr }}
+              YouTube: {{ fc_youtube.stdout if fc_youtube.rc == 0 else fc_youtube.stderr }}
+              Stream: {{ fc_stream.stdout if fc_stream.rc in [0, 28] else fc_stream.stderr }}
+              Download: {{ fc_download.stdout if fc_download.rc == 0 else fc_download.stderr }}
+
+        - name: Assert Hysteria tests passed
+          ansible.builtin.assert:
+            that:
+              - hy2_google.rc == 0
+              - hy2_youtube.rc == 0
+              - hy2_stream.rc in [0, 28]
+              - hy2_download.rc == 0
+            fail_msg: |-
+              Hysteria2 proxy test failed.
+              Google: {{ hy2_google.stdout if hy2_google.rc == 0 else hy2_google.stderr }}
+              YouTube: {{ hy2_youtube.stdout if hy2_youtube.rc == 0 else hy2_youtube.stderr }}
+              Stream: {{ hy2_stream.stdout if hy2_stream.rc in [0, 28] else hy2_stream.stderr }}
+              Download: {{ hy2_download.stdout if hy2_download.rc == 0 else hy2_download.stderr }}
+          when: relay.hysteria.enabled
+
+      always:
+        - name: Stop local test Xray client and remove temporary files
+          ansible.builtin.shell: |
+            kill $(cat {{ test_pid_file }}) 2>/dev/null || true
+            rm -f {{ test_pid_file }} {{ test_config_path }} /tmp/xray-test-client.log
+          changed_when: true
+          ignore_errors: true

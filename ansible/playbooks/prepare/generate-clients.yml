@@ -1,0 +1,33 @@
+---
+- name: Create a local clients file when it is missing
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    target_file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+  tasks:
+    - name: Ensure clients target directory exists
+      ansible.builtin.file:
+        path: "{{ target_file | dirname }}"
+        state: directory
+        mode: "0700"
+
+    - name: Check whether the clients file already exists
+      ansible.builtin.stat:
+        path: "{{ target_file }}"
+      register: clients_stat
+
+    - name: Create empty clients file when it is missing
+      ansible.builtin.copy:
+        dest: "{{ target_file }}"
+        mode: "0600"
+        content: |
+          ---
+          clients: []
+      when: not clients_stat.stat.exists
+
+    - name: Report clients file status
+      ansible.builtin.debug:
+        msg: "{{ 'Created ' ~ target_file if not clients_stat.stat.exists else 'Kept existing ' ~ target_file }}"

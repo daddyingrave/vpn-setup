@@ -1,0 +1,5 @@
+---
+- name: restart xray relay
+  ansible.builtin.service:
+    name: "{{ xray_relay.global.xray.service_name }}"
+    state: restarted

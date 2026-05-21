@@ -1,0 +1,32 @@
+---
+- name: Install dependencies for traffic monitor
+  apt:
+    name: jq
+    state: present
+    update_cache: true
+
+- name: Ensure Xray directories exist for monitoring
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /var/lib/xray
+    - /var/log/xray
+
+- name: Deploy traffic monitoring script
+  template:
+    src: xray-traffic-monitor.sh.j2
+    dest: /usr/local/bin/xray-traffic-monitor
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Setup cron job for traffic monitoring
+  cron:
+    name: "Xray Traffic Monitor"
+    minute: "*/30"
+    job: "/usr/local/bin/xray-traffic-monitor"
+    user: root

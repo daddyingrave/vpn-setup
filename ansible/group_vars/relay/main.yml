@@ -1,0 +1,65 @@
+---
+# Public configuration owned by the relay node.
+relay:
+  # Relay-side Xray ingress and egress settings.
+  xray:
+    # Client-facing Xray inbound settings on the relay.
+    inbound:
+      # Primary VLESS + Reality ingress for clients.
+      vless:
+        # Public TCP port exposed by the relay for VLESS clients.
+        port: 443
+        # VLESS flow used on the client-to-relay leg.
+        flow: "xtls-rprx-vision"
+        # Underlying transport settings for the client-facing inbound.
+        transport:
+          # Network transport used by the VLESS inbound.
+          network: "tcp"
+        # Reality camouflage settings for the client-facing inbound.
+        reality:
+          # Real TLS target mirrored by Reality for client ingress.
+          target: "max.ru:443"
+          # Allowed SNI values accepted by the relay inbound.
+          server_names:
+            - "max.ru"
+            - "www.max.ru"
+          # Preferred SNI emitted in generated client configs.
+          primary_server_name: "max.ru"
+        # Post-quantum Reality toggle for the client-facing leg.
+        mldsa65:
+          # Enables ML-DSA-65 on the client-to-relay leg.
+          enabled: false
+    # Relay outbound settings for the private hop to the exit node.
+    outbound:
+      # VLESS + Reality settings for the relay-to-exit connection.
+      exit_link:
+        # VLESS flow used on the relay-to-exit leg.
+        flow: "xtls-rprx-vision"
+        # Optional TLS ClientHello fragmentation before dialing the exit.
+        fragment:
+          # Master toggle for relay-to-exit fragmentation.
+          enabled: false
+          # Packet classes subject to fragmentation.
+          packets: "tlshello"
+          # Fragment size range in bytes.
+          length: "100-200"
+          # Inter-fragment delay range in milliseconds.
+          interval: "10-20"
+  # Relay-side Hysteria2 ingress settings.
+  hysteria:
+    # Master toggle for the Hysteria2 inbound.
+    enabled: true
+    # Public UDP port exposed by the relay for Hysteria2 clients.
+    port: 443
+    # TLS server name presented by the Hysteria2 endpoint.
+    sni: "vk.com"
+    # Paths to the Hysteria2 TLS certificate and key on the relay host.
+    tls:
+      # PEM certificate path used by the Hysteria2 inbound.
+      cert: "/usr/local/etc/xray/hysteria2-cert.pem"
+      # PEM private key path used by the Hysteria2 inbound.
+      key: "/usr/local/etc/xray/hysteria2-key.pem"
+  # Relay-side traffic monitoring helper settings.
+  monitor:
+    # Enables deployment of the local Xray traffic monitor helper.
+    enabled: true

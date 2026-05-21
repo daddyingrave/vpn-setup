@@ -1,0 +1,50 @@
+# Local IDE / agent state
+.idea/
+.junie/
+
+# OS/editor noise
+.DS_Store
+
+# Local keys and generated credentials
+keys/
+keys-copy/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local environment files
+.env
+**/.env
+
+# External research checkouts not required by the product workflow
+RealiTLScanner/
+
+# White-probe local runtime artifacts
+white-probe/.env
+white-probe/white-probe
+white-probe/ipwhitelist.txt
+white-probe/cidrwhitelist.txt
+white-probe/false-positive.txt
+
+# Ansible runtime and private operator data
+ansible/*.retry
+ansible/tmp/
+ansible/rendered/
+ansible/local/
+ansible/vars/
+ansible/inventory.ini
+ansible/inventory_test.ini
+ansible/inventory.local.ini
+ansible/inventory_*.local.ini
+sni-candidates.txt
+ansible/sni-candidates.txt
+ansible/group_vars/all/sni_candidates.yml
+ansible/group_vars/all/secrets.yml
+ansible/group_vars/all/clients.yml
+ansible/group_vars/all/subscription_secret.yml
+ansible/group_vars/all/subscription_secret_test.yml
+
+# Python / tooling caches
+__pycache__/
+.pytest_cache/

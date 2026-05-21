@@ -1,0 +1,5 @@
+---
+clients:
+  - id: "019d26fd-5f78-775d-b841-ae0513de4fc3"
+    name: "example"
+    hy2_auth: "replace-me"

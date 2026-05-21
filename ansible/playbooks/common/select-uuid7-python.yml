@@ -1,0 +1,24 @@
+---
+- name: Probe UUIDv7-capable local Python candidates
+  ansible.builtin.command:
+    argv:
+      - "{{ item }}"
+      - -c
+      - "import sys, uuid; raise SystemExit(0 if sys.version_info >= (3, 14) and hasattr(uuid, 'uuid7') else 1)"
+  loop: "{{ uuid7_python_candidates | default(['python3', 'python3.14']) }}"
+  register: uuid7_python_candidate_checks
+  changed_when: false
+  failed_when: false
+
+- name: Select UUIDv7-capable local Python
+  ansible.builtin.set_fact:
+    uuid7_python_bin: "{{ (uuid7_python_candidate_checks.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list | first) | default('') }}"
+
+- name: Fail when no UUIDv7-capable local Python is available
+  ansible.builtin.assert:
+    that:
+      - uuid7_python_bin | length > 0
+    fail_msg: >-
+      A local Python with uuid.uuid7 support is required. Tried:
+      {{ uuid7_python_candidates | default(['python3', 'python3.14']) | join(', ') }}.
+      Install Python 3.14+ or expose it as python3/python3.14.

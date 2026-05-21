@@ -1,0 +1,484 @@
+---
+- name: Render and validate local configs against the preserved baseline
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    baseline_dir: "{{ ansible_root }}/rendered/reorg-baseline-2026-04-21"
+    rendered_dir: "{{ ansible_root }}/rendered/current"
+    rendered_happ_dir: "{{ rendered_dir }}/happ_subs"
+    validation_dir: "{{ rendered_dir }}/validation"
+    compare_render_baseline: "{{ validate_render_compare_baseline | default(false) | bool }}"
+    exact_baseline_files:
+      - xray-relay.json
+      - xray-exit.json
+      - nginx-subscriptions.conf
+      - xray-test-client.json
+      - xray-traffic-monitor.sh
+
+  pre_tasks:
+    - name: Assert inventory defines private file paths
+      ansible.builtin.assert:
+        that:
+          - private_secrets_file is defined
+          - private_secrets_file | length > 0
+          - private_clients_file is defined
+          - private_clients_file | length > 0
+          - private_subscription_file is defined
+          - private_subscription_file | length > 0
+        fail_msg: >-
+          Inventory must define `private_secrets_file`, `private_clients_file`,
+          and `private_subscription_file`.
+
+    - name: Assert canonical host aliases exist
+      ansible.builtin.assert:
+        that:
+          - "'relay-node' in hostvars"
+          - "'exit-node' in hostvars"
+          - "'subscriptions-node' in hostvars"
+          - hostvars['relay-node'].ansible_host is defined
+          - hostvars['exit-node'].ansible_host is defined
+          - hostvars['subscriptions-node'].ansible_host is defined
+          - hostvars['subscriptions-node'].subscription_domain is defined
+        fail_msg: >-
+          Inventory must define relay-node, exit-node, and subscriptions-node
+          with ansible_host, and subscriptions-node must define subscription_domain.
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private subscription data
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_subscription_file }}"
+
+    - name: Load public global variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/all/00-global.yml"
+
+    - name: Load relay variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/relay/main.yml"
+
+    - name: Load exit variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/exit/main.yml"
+
+    - name: Load subscriptions variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/subscriptions/main.yml"
+
+  tasks:
+    - name: Reset rendered validation directory
+      ansible.builtin.file:
+        path: "{{ rendered_dir }}"
+        state: absent
+
+    - name: Create rendered validation directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ rendered_dir }}"
+        - "{{ rendered_happ_dir }}"
+        - "{{ validation_dir }}"
+
+    - name: Project xray_relay validation input
+      ansible.builtin.set_fact:
+        xray_relay:
+          global:
+            xray: "{{ global.xray }}"
+          config: "{{ relay.xray }}"
+          hysteria: "{{ relay.hysteria }}"
+          clients: "{{ clients }}"
+          secrets:
+            relay: "{{ secrets.relay }}"
+            exit: "{{ secrets.exit }}"
+            relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+          exit_endpoint:
+            address: "{{ hostvars['exit-node'].ansible_host }}"
+            inbound: "{{ hostvars['exit-node'].exit.xray.inbound.relay_link }}"
+
+    - name: Render relay Xray config
+      ansible.builtin.template:
+        src: ../../roles/xray_relay/templates/xray-relay.json.j2
+        dest: "{{ rendered_dir }}/xray-relay.json"
+        mode: "0644"
+
+    - name: Project xray_exit validation input
+      ansible.builtin.set_fact:
+        xray_exit:
+          global:
+            xray: "{{ global.xray }}"
+          config: "{{ exit.xray }}"
+          secrets:
+            exit: "{{ secrets.exit }}"
+            relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+
+    - name: Render exit Xray config
+      ansible.builtin.template:
+        src: ../../roles/xray_exit/templates/xray-exit.json.j2
+        dest: "{{ rendered_dir }}/xray-exit.json"
+        mode: "0644"
+
+    - name: Build shared client URI entries
+      ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/build-client-uris.yml"
+      vars:
+        relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+        subscriptions_domain: "{{ hostvars['subscriptions-node'].subscription_domain }}"
+
+    - name: Project happ_subscriptions validation input
+      ansible.builtin.set_fact:
+        happ_subscriptions:
+          nginx: "{{ subscriptions.nginx | combine({'service_name': 'nginx'}) }}"
+          cloudflare: "{{ subscriptions.cloudflare }}"
+          client_uri_entries: "{{ client_uri_entries }}"
+          routing_b64: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/files/' + subscriptions.app.route_file) | b64encode }}"
+          local_render_dir: "{{ rendered_happ_dir }}"
+          web_root: "/var/www/happ"
+          subscription_dir: "/var/www/happ/sub"
+          domain: "{{ hostvars['subscriptions-node'].subscription_domain }}"
+
+    - name: Render subscriptions Nginx config
+      ansible.builtin.template:
+        src: ../../roles/happ_subscriptions/templates/nginx.conf.j2
+        dest: "{{ rendered_dir }}/nginx-subscriptions.conf"
+        mode: "0644"
+
+    - name: Render Happ subscription payloads
+      ansible.builtin.template:
+        src: ../../roles/happ_subscriptions/templates/happ-sub.json.j2
+        dest: "{{ rendered_happ_dir }}/{{ client_subscription.subscription_hash }}"
+        mode: "0644"
+      loop: "{{ happ_subscriptions.client_uri_entries }}"
+      loop_control:
+        loop_var: client_subscription
+        label: "{{ client_subscription.name }}"
+
+    - name: Render relay traffic monitor script
+      ansible.builtin.template:
+        src: ../../roles/xray_monitor/templates/xray-traffic-monitor.sh.j2
+        dest: "{{ rendered_dir }}/xray-traffic-monitor.sh"
+        mode: "0755"
+
+    - name: Validate rendered traffic monitor shell syntax
+      ansible.builtin.command:
+        argv:
+          - bash
+          - -n
+          - "{{ rendered_dir }}/xray-traffic-monitor.sh"
+      changed_when: false
+
+    - name: Validate rendered traffic monitor runtime path
+      ansible.builtin.shell: |
+        set -euo pipefail
+        fake_bin="{{ validation_dir }}/fake-bin"
+        mkdir -p "$fake_bin"
+        cp "{{ rendered_dir }}/xray-traffic-monitor.sh" "{{ validation_dir }}/xray-traffic-monitor.sh"
+        sed -i.bak \
+          -e 's|^STATE_FILE=.*|STATE_FILE="{{ validation_dir }}/traffic_state.txt"|' \
+          -e 's|^REPORT_FILE=.*|REPORT_FILE="{{ validation_dir }}/traffic_report.txt"|' \
+          "{{ validation_dir }}/xray-traffic-monitor.sh"
+        cat > "$fake_bin/xray" <<'EOF'
+        #!/usr/bin/env bash
+        cat <<'JSON'
+        {"stat":[{"name":"user>>>alice>>>traffic>>>downlink","value":1024},{"name":"user>>>alice>>>traffic>>>uplink","value":2048}]}
+        JSON
+        EOF
+        cat > "$fake_bin/jq" <<'EOF'
+        #!/usr/bin/env bash
+        cat >/dev/null
+        printf '%s\n' \
+          'user>>>alice>>>traffic>>>downlink 1024' \
+          'user>>>alice>>>traffic>>>uplink 2048'
+        EOF
+        chmod +x "$fake_bin/xray" "$fake_bin/jq"
+        PATH="$fake_bin:$PATH" bash "{{ validation_dir }}/xray-traffic-monitor.sh"
+        test -s "{{ validation_dir }}/traffic_report.txt"
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Project local test client validation context
+      ansible.builtin.set_fact:
+        xray_test_client:
+          relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+          relay: "{{ relay }}"
+          secrets:
+            relay: "{{ secrets.relay }}"
+          client: "{{ clients[0] }}"
+
+    - name: Render local test client config
+      ansible.builtin.template:
+        src: ../../templates/xray-test-client.json.j2
+        dest: "{{ rendered_dir }}/xray-test-client.json"
+        mode: "0600"
+      vars:
+        xray_test_client: "{{ xray_test_client }}"
+
+    - name: Render client URI bundle
+      ansible.builtin.template:
+        src: ../../templates/client-uris.txt.j2
+        dest: "{{ rendered_dir }}/client-uris.txt"
+        mode: "0600"
+      vars:
+        relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+
+    - name: Compare rendered files to the preserved baseline
+      ansible.builtin.command:
+        argv:
+          - diff
+          - -u
+          - "{{ baseline_dir }}/{{ item }}"
+          - "{{ rendered_dir }}/{{ item }}"
+      register: exact_diffs
+      changed_when: false
+      failed_when: false
+      loop: "{{ exact_baseline_files }}"
+      loop_control:
+        label: "{{ item }}"
+      when: compare_render_baseline
+
+    - name: Assert rendered files match the preserved baseline
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+        fail_msg: "{{ item.stdout if item.stdout else item.stderr }}"
+      loop: "{{ exact_diffs.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: compare_render_baseline
+
+    - name: Compare Happ subscription directory to the preserved baseline
+      ansible.builtin.command:
+        argv:
+          - diff
+          - -ruN
+          - "{{ baseline_dir }}/happ_subs"
+          - "{{ rendered_happ_dir }}"
+      register: happ_diff
+      changed_when: false
+      failed_when: false
+      when: compare_render_baseline
+
+    - name: Assert Happ subscription directory matches the preserved baseline
+      ansible.builtin.assert:
+        that:
+          - happ_diff.rc == 0
+        fail_msg: "{{ happ_diff.stdout if happ_diff.stdout else happ_diff.stderr }}"
+      when: compare_render_baseline
+
+    - name: Normalize baseline and current client URI bundles for comparison
+      ansible.builtin.shell: |
+        sed '/^# Generated:/d' "{{ baseline_dir }}/client-uris.txt" > "{{ validation_dir }}/baseline-client-uris.txt"
+        sed '/^# Generated:/d' "{{ rendered_dir }}/client-uris.txt" > "{{ validation_dir }}/current-client-uris.txt"
+      changed_when: false
+      when: compare_render_baseline
+
+    - name: Compare normalized client URI bundles
+      ansible.builtin.command:
+        argv:
+          - diff
+          - -u
+          - "{{ validation_dir }}/baseline-client-uris.txt"
+          - "{{ validation_dir }}/current-client-uris.txt"
+      register: client_uri_diff
+      changed_when: false
+      failed_when: false
+      when: compare_render_baseline
+
+    - name: Assert normalized client URI bundle matches the preserved baseline
+      ansible.builtin.assert:
+        that:
+          - client_uri_diff.rc == 0
+        fail_msg: "{{ client_uri_diff.stdout if client_uri_diff.stdout else client_uri_diff.stderr }}"
+      when: compare_render_baseline
+
+    - name: Validate rendered JSON syntax
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -m
+          - json.tool
+          - "{{ rendered_dir }}/{{ item }}"
+      changed_when: false
+      loop:
+        - xray-relay.json
+        - xray-exit.json
+        - xray-test-client.json
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Check local Xray availability
+      ansible.builtin.command: which xray
+      register: xray_bin
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if local Xray is unavailable
+      ansible.builtin.assert:
+        that:
+          - xray_bin.rc == 0
+        fail_msg: "Local `xray` binary is required for semantic validation."
+
+    - name: Generate temporary certificate for local relay validation
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - ec
+          - -pkeyopt
+          - ec_paramgen_curve:prime256v1
+          - -keyout
+          - "{{ validation_dir }}/hy2-key.pem"
+          - -out
+          - "{{ validation_dir }}/hy2-cert.pem"
+          - -days
+          - "1"
+          - -nodes
+          - -subj
+          - "/CN={{ relay.hysteria.sni }}"
+      changed_when: false
+      when: relay.hysteria.enabled
+
+    - name: Copy relay config for local semantic validation
+      ansible.builtin.command:
+        argv:
+          - cp
+          - "{{ rendered_dir }}/xray-relay.json"
+          - "{{ validation_dir }}/xray-relay.json"
+      changed_when: false
+
+    - name: Patch relay validation cert path
+      ansible.builtin.replace:
+        path: "{{ validation_dir }}/xray-relay.json"
+        regexp: "{{ relay.hysteria.tls.cert | regex_escape }}"
+        replace: "{{ validation_dir }}/hy2-cert.pem"
+      changed_when: false
+      when: relay.hysteria.enabled
+
+    - name: Patch relay validation key path
+      ansible.builtin.replace:
+        path: "{{ validation_dir }}/xray-relay.json"
+        regexp: "{{ relay.hysteria.tls.key | regex_escape }}"
+        replace: "{{ validation_dir }}/hy2-key.pem"
+      changed_when: false
+      when: relay.hysteria.enabled
+
+    - name: Validate relay config semantics
+      ansible.builtin.command:
+        argv:
+          - "{{ xray_bin.stdout }}"
+          - run
+          - -test
+          - -c
+          - "{{ validation_dir }}/xray-relay.json"
+      changed_when: false
+
+    - name: Validate exit config semantics
+      ansible.builtin.command:
+        argv:
+          - "{{ xray_bin.stdout }}"
+          - run
+          - -test
+          - -c
+          - "{{ rendered_dir }}/xray-exit.json"
+      changed_when: false
+
+    - name: Validate local test client semantics
+      ansible.builtin.command:
+        argv:
+          - "{{ xray_bin.stdout }}"
+          - run
+          - -test
+          - -c
+          - "{{ rendered_dir }}/xray-test-client.json"
+      changed_when: false
+
+    - name: Check local Nginx availability
+      ansible.builtin.command: which nginx
+      register: nginx_bin
+      changed_when: false
+      failed_when: false
+
+    - name: Generate temporary certificate for local Nginx validation
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -nodes
+          - -days
+          - "1"
+          - -newkey
+          - rsa:2048
+          - -keyout
+          - "{{ validation_dir }}/nginx-key.pem"
+          - -out
+          - "{{ validation_dir }}/nginx-cert.pem"
+          - -subj
+          - "/CN={{ hostvars['subscriptions-node'].subscription_domain }}"
+      changed_when: false
+      when: nginx_bin.rc == 0
+
+    - name: Copy Nginx config for local semantic validation
+      ansible.builtin.command:
+        argv:
+          - cp
+          - "{{ rendered_dir }}/nginx-subscriptions.conf"
+          - "{{ validation_dir }}/nginx-subscriptions.conf"
+      changed_when: false
+      when: nginx_bin.rc == 0
+
+    - name: Patch Nginx validation certificate path
+      ansible.builtin.replace:
+        path: "{{ validation_dir }}/nginx-subscriptions.conf"
+        regexp: "/etc/nginx/ssl-cert-snakeoil.pem"
+        replace: "{{ validation_dir }}/nginx-cert.pem"
+      changed_when: false
+      when: nginx_bin.rc == 0
+
+    - name: Patch Nginx validation key path
+      ansible.builtin.replace:
+        path: "{{ validation_dir }}/nginx-subscriptions.conf"
+        regexp: "/etc/nginx/ssl-cert-snakeoil.key"
+        replace: "{{ validation_dir }}/nginx-key.pem"
+      changed_when: false
+      when: nginx_bin.rc == 0
+
+    - name: Render wrapper Nginx config for local semantic validation
+      ansible.builtin.copy:
+        dest: "{{ validation_dir }}/nginx.conf"
+        mode: "0644"
+        content: |
+          worker_processes 1;
+          error_log stderr notice;
+          pid {{ validation_dir }}/nginx.pid;
+          events {}
+          http {
+              include {{ validation_dir }}/nginx-subscriptions.conf;
+          }
+      when: nginx_bin.rc == 0
+
+    - name: Validate rendered Nginx config semantics
+      ansible.builtin.command:
+        argv:
+          - "{{ nginx_bin.stdout }}"
+          - -t
+          - -c
+          - "{{ validation_dir }}/nginx.conf"
+      changed_when: false
+      when: nginx_bin.rc == 0
+
+    - name: Warn when local Nginx is unavailable
+      ansible.builtin.debug:
+        msg: "Local `nginx` binary not found; skipped `nginx -t` semantic validation for the rendered subscriptions config."
+      when: nginx_bin.rc != 0

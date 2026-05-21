@@ -1,0 +1,226 @@
+# Setup Guide
+
+## Initialize Dependencies
+
+Clone with submodules:
+
+```bash
+git clone --recurse-submodules <repo-url>
+cd <repo>
+```
+
+If the repository was cloned without submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
+## Optional: Probe For A Whitelisted Relay IP
+
+`white-probe` can allocate and discard VMs in https://vds.selectel.ru/ until it finds an address contained
+in the `russia-mobile-internet-whitelist` submodule data.
+
+```bash
+cd white-probe
+cp .env.example .env
+# Fill VSCALE_TOKEN and VSCALE_SSH_KEY_NAME.
+go run . -max-attempts 20
+```
+
+The helper is provider-specific. If you do not use that provider, allocate VMs
+manually and use the whitelist data only as reference material.
+
+## Choose REALITY Targets
+
+Choose domains manually. Good candidates should support TLS 1.3 on port 443,
+present a certificate compatible with the exact SNI, and be plausible for the
+network path where the node is deployed.
+
+Validate each selected domain:
+
+```bash
+./check-reality-target.sh www.example.com
+```
+
+Copy the generated YAML into the relevant public configuration:
+
+- `ansible/group_vars/relay/main.yml` for the client-facing relay target.
+- `ansible/group_vars/exit/main.yml` for the relay-to-exit target.
+
+The validator measures certificate chain size and gives a practical hint for
+client-facing versus relay-to-exit use. It does not guarantee DPI bypass.
+
+Subscription origins are expected to sit behind Cloudflare. Ansible locks the
+origin to Cloudflare source ranges; update those ranges in
+`ansible/group_vars/subscriptions/main.yml` from Cloudflare's official list when
+Cloudflare changes them.
+
+## Standard Workflow
+
+```bash
+cd ansible
+cp inventory_test.example.ini inventory_test.ini
+# Edit inventory_test.ini for your test nodes, operator user, SSH key, and subscription domain.
+ansible-playbook playbooks/prepare/init-environment.yml -i inventory_test.ini
+ansible-playbook playbooks/prepare/add-client.yml -i inventory_test.ini -e client_name=alice
+ansible-playbook playbooks/bootstrap.yml -i inventory_test.ini
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
+ansible-playbook site.yml -i inventory_test.ini
+```
+
+Use `inventory.example.ini` as the production template and keep the edited copy
+in `inventory.ini`.
+
+Run `bootstrap.yml` once for fresh hosts. Bootstrap connects as `root` and
+creates the non-root user from inventory `ansible_user`.
+
+## Important Files
+
+- `ansible/site.yml` deploys the full setup.
+- `ansible/playbooks/bootstrap.yml` bootstraps a new host as `root`.
+- `ansible/playbooks/prepare/init-environment.yml` creates missing local private files for an environment.
+- `ansible/playbooks/prepare/add-client.yml` adds a client to the inventory-selected clients file.
+- `ansible/playbooks/ops/validate.yml` renders and validates local configs.
+- `ansible/playbooks/ops/generate-client-uri.yml` renders subscription and direct-import client URIs.
+- `ansible/playbooks/ops/test-connection.yml` optionally runs live local connection tests.
+- `ansible/inventory*.example.ini` contains safe placeholder inventory templates.
+- `ansible/inventory*.ini` contains ignored local inventories for real environments.
+- `ansible/group_vars/` contains committed shared public configuration.
+- `ansible/local/<environment>/` contains private local operator data selected by inventory.
+- `white-probe/` contains an optional provider-specific relay IP helper.
+- `check-reality-target.sh` validates manually selected REALITY target domains.
+
+## Private Local Files
+
+Production inventory currently points at:
+
+- `ansible/local/production/secrets.yml`
+- `ansible/local/production/clients.yml`
+- `ansible/local/production/subscription_secret.yml`
+
+Test inventory currently points at:
+
+- `ansible/local/test/secrets.yml`
+- `ansible/local/test/clients.yml`
+- `ansible/local/test/subscription_secret.yml`
+
+These files are local operator data. They are intentionally ignored by Git.
+
+## Bootstrap
+
+The example inventories use `ansible_user=operator` as an example operator user.
+You can change that value in inventory; bootstrap will create the same user.
+
+Bootstrap connects to each host as `root`, creates the inventory `ansible_user`,
+installs the SSH public key, and disables password SSH login. Run it before
+`site.yml` on fresh hosts:
+
+```bash
+cd ansible
+ansible-playbook playbooks/bootstrap.yml -i inventory.ini
+```
+
+If root SSH requires a password, add `--ask-pass`. If root SSH requires a
+provider key different from the deployment key, pass it as:
+
+```bash
+ansible-playbook playbooks/bootstrap.yml -i inventory.ini \
+  -e bootstrap_root_private_key_file=/absolute/path/to/provider/root/key
+```
+
+To choose a different public key to install for the inventory user:
+
+```bash
+cd ansible
+ansible-playbook playbooks/bootstrap.yml \
+  -i inventory.ini \
+  -e bootstrap_public_key_file=/absolute/path/to/id_ed25519.pub
+```
+
+After bootstrap, `site.yml` connects as the same `ansible_user` already defined
+in inventory.
+
+## Client Management
+
+Add clients through the prepare playbook so the inventory-selected local clients
+file is updated:
+
+```bash
+cd ansible
+ansible-playbook playbooks/prepare/add-client.yml -i inventory_test.ini -e client_name=alice
+```
+
+Generate client URI output with:
+
+```bash
+cd ansible
+ansible-playbook playbooks/ops/generate-client-uri.yml -i inventory_test.ini
+```
+
+## Validation And Deployment
+
+Run local validation before deployment:
+
+```bash
+cd ansible
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
+```
+
+If you intentionally maintain a local rendered golden baseline, enable the
+optional exact-diff check with:
+
+```bash
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini \
+  -e validate_render_compare_baseline=true
+```
+
+Deploy all roles:
+
+```bash
+cd ansible
+ansible-playbook site.yml -i inventory_test.ini
+```
+
+Run optional live connection tests after deployment:
+
+```bash
+cd ansible
+ansible-playbook playbooks/ops/test-connection.yml -i inventory_test.ini \
+  -e test_client_name=alice
+```
+
+## Publication Guard
+
+Before publishing or preparing a fresh public commit, run:
+
+```bash
+./scripts/check-publication-ready.sh
+```
+
+The guard fails if tracked files include real inventories, local Ansible
+artifacts, generated configs, private key material, local environment files,
+internal planning docs, or removed helper scripts.
+
+## Maintainer Publication Flow
+
+Do not publish old Git history from a private working copy. After review and a
+passing publication guard, initialize fresh history in a sanitized tree or in a
+new sibling directory.
+
+After fresh `git init`, add the whitelist data as a public HTTPS submodule:
+
+```bash
+git submodule add https://github.com/hxehex/russia-mobile-internet-whitelist.git russia-mobile-internet-whitelist
+git submodule update --init --recursive
+./scripts/check-publication-ready.sh
+```
+
+## Checklist
+
+- Dependencies and submodules are initialized.
+- SSH key exists and matches inventory.
+- New hosts were bootstrapped with the intended operator user.
+- Inventory points at the intended local private files.
+- Relay and exit public target settings are reviewed.
+- `ansible-playbook playbooks/ops/validate.yml -i <inventory>` succeeds.
+- `./scripts/check-publication-ready.sh` passes before publication.

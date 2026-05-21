@@ -1,0 +1,76 @@
+{% set xe = xray_exit -%}
+{% set gx = xe['global']['xray'] -%}
+{% set inb = xe['config']['inbound']['relay_link'] -%}
+{% set sx = xe['secrets'] -%}
+{
+  "log": {
+    "access": "{{ gx.log.access }}",
+    "error": "{{ gx.log.error }}",
+    "loglevel": "{{ gx.log.level }}",
+    "dnsLog": false,
+    "maskAddress": "{{ gx.log.mask_address }}"
+  },
+  "inbounds": [
+    {
+      "tag": "relay-in",
+      "listen": "0.0.0.0",
+      "port": {{ inb.port }},
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "{{ sx['relay_to_exit_id'] }}",
+            "email": "relay-link",
+            "flow": "{{ inb.flow }}"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "target": "{{ inb.reality.target }}",
+          "serverNames": {{ inb.reality.server_names | to_json }},
+          "privateKey": "{{ sx['exit']['xray']['reality']['private_key'] }}",
+          "shortIds": {{ sx['exit']['xray']['reality']['short_ids'] | to_json }}{% if inb.mldsa65.enabled %},
+          "mldsa65Seed": "{{ sx['exit']['xray']['mldsa65']['seed'] }}"
+{% endif %}
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": ["http", "tls", "quic"]
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "noises": [
+          {
+            "type": "rand",
+            "packet": "100-200",
+            "delay": "10-16"
+          }
+        ]
+      }
+    },
+    {
+      "tag": "block",
+      "protocol": "blackhole"
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["relay-in"],
+        "outboundTag": "direct"
+      }
+    ]
+  }
+}

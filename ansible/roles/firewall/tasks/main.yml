@@ -1,0 +1,29 @@
+---
+- name: Validate firewall input
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Install UFW
+  apt:
+    name: ufw
+    state: present
+    update_cache: true
+
+- name: Set UFW default deny incoming
+  ufw:
+    default: deny
+    direction: incoming
+
+- name: Set UFW default allow outgoing
+  ufw:
+    default: allow
+    direction: outgoing
+
+- name: Allow SSH
+  ufw:
+    rule: allow
+    port: "{{ firewall.ssh_port | string }}"
+    proto: tcp
+
+- name: Enable UFW
+  ufw:
+    state: enabled

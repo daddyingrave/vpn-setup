@@ -1,0 +1,89 @@
+---
+- name: Add a client to the selected local clients file
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    target_file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+  pre_tasks:
+    - name: Assert client_name is provided
+      ansible.builtin.assert:
+        that:
+          - client_name is defined
+          - client_name | length > 0
+          - client_name is match('^[A-Za-z0-9_.-]+$')
+        fail_msg: "Pass a client name with only letters, numbers, dot, dash, or underscore, for example `-e client_name=alice`."
+
+    - name: Check clients file exists
+      ansible.builtin.stat:
+        path: "{{ target_file }}"
+      register: clients_file_stat
+
+    - name: Fail when clients file is missing
+      ansible.builtin.assert:
+        that:
+          - clients_file_stat.stat.exists
+          - clients_file_stat.stat.isreg
+        fail_msg: "Clients file is missing. Run playbooks/prepare/generate-clients.yml first."
+
+    - name: Load clients file
+      ansible.builtin.include_vars:
+        file: "{{ target_file }}"
+
+    - name: Assert clients file shape
+      ansible.builtin.assert:
+        that:
+          - clients is defined
+          - clients | type_debug == 'list'
+        fail_msg: "Clients file must define `clients` as a list."
+
+    - name: Assert client does not already exist
+      ansible.builtin.assert:
+        that:
+          - client_name not in (clients | selectattr('name', 'defined') | map(attribute='name') | list)
+        fail_msg: "Client `{{ client_name }}` already exists."
+
+  tasks:
+    - name: Select UUIDv7-capable local Python
+      ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/select-uuid7-python.yml"
+
+    - name: Generate UUIDv7
+      ansible.builtin.command:
+        argv:
+          - "{{ uuid7_python_bin }}"
+          - -c
+          - "import uuid; print(uuid.uuid7())"
+      register: generated_client_uuid
+      changed_when: false
+
+    - name: Generate Hysteria auth value
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - rand
+          - -hex
+          - "16"
+      register: generated_hysteria_auth
+      changed_when: false
+
+    - name: Build new client object
+      ansible.builtin.set_fact:
+        new_client:
+          id: "{{ generated_client_uuid.stdout }}"
+          name: "{{ client_name }}"
+          hy2_auth: "{{ generated_hysteria_auth.stdout }}"
+
+    - name: Save clients file with appended client
+      ansible.builtin.copy:
+        dest: "{{ target_file }}"
+        mode: "0600"
+        content: "{{ {'clients': (clients + [new_client])} | to_nice_yaml(indent=2, sort_keys=false) }}"
+
+    - name: Show added client
+      ansible.builtin.debug:
+        msg:
+          - "Added client {{ new_client.name }}"
+          - "id={{ new_client.id }}"
+          - "hy2_auth={{ new_client.hy2_auth }}"

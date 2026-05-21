@@ -1,0 +1,67 @@
+# Rate limiting zone: 10MB of memory, max 2 requests per second per IP
+limit_req_zone $binary_remote_addr zone=sub_limit:10m rate=2r/s;
+
+# Security: Default server to drop all requests with mismatched or empty Host headers (e.g., direct IP access)
+server {
+    listen {{ happ_subscriptions.nginx.listen_port }} ssl http2 default_server;
+    listen [::]:{{ happ_subscriptions.nginx.listen_port }} ssl http2 default_server;
+
+    server_name _;
+
+    ssl_certificate /etc/nginx/ssl-cert-snakeoil.pem;
+    ssl_certificate_key /etc/nginx/ssl-cert-snakeoil.key;
+
+    return 444;
+}
+
+server {
+    listen {{ happ_subscriptions.nginx.listen_port }} ssl http2;
+    listen [::]:{{ happ_subscriptions.nginx.listen_port }} ssl http2;
+
+    server_name {{ happ_subscriptions.domain }};
+
+    # Security: Hide Nginx version
+    server_tokens off;
+
+    ssl_certificate /etc/nginx/ssl-cert-snakeoil.pem;
+    ssl_certificate_key /etc/nginx/ssl-cert-snakeoil.key;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+
+    root {{ happ_subscriptions.web_root }};
+
+{% if happ_subscriptions.cloudflare.origin_only %}
+    # Only Cloudflare edge ranges may reach the subscription origin directly.
+{% for cidr in happ_subscriptions.cloudflare.allowed_ranges %}
+    allow {{ cidr }};
+{% endfor %}
+    deny all;
+
+{% endif %}
+    # Security: Drop all requests to undefined paths immediately (no HTTP response)
+    location / {
+        return 444;
+    }
+
+    location /sub/ {
+        # Security: Only allow GET requests
+        limit_except GET {
+            deny all;
+        }
+
+        # Security: Apply rate limiting (allow burst up to 10 requests)
+        limit_req zone=sub_limit burst=10 nodelay;
+
+        types { }
+        default_type "text/plain; charset=utf-8";
+
+        # Security: Prevent caching and search engine indexing
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+
+        # Security: Serve the file, or drop the connection if the hash doesn't exist
+        try_files $uri =444;
+    }
+}

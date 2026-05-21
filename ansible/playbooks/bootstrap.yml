@@ -1,0 +1,83 @@
+---
+- name: Bootstrap — Build root connection targets
+  hosts: localhost
+  gather_facts: false
+  vars:
+    bootstrap_inventory_hosts: "{{ groups['all'] | difference(['localhost']) | sort }}"
+    bootstrap_public_key_file_resolved: "{{ bootstrap_public_key_file | default(playbook_dir + '/../../keys/vpn.pub') }}"
+
+  tasks:
+    - name: Validate bootstrap inventory
+      ansible.builtin.assert:
+        that:
+          - bootstrap_inventory_hosts | length > 0
+          - hostvars[item].ansible_user is defined
+          - hostvars[item].ansible_user | length > 0
+          - hostvars[item].ansible_user != 'root'
+        fail_msg: "Inventory host `{{ item }}` must define non-root `ansible_user`; bootstrap creates that user and connects as root."
+      loop: "{{ bootstrap_inventory_hosts }}"
+      tags: bootstrap_plan
+
+    - name: Add root bootstrap targets
+      ansible.builtin.add_host:
+        name: "bootstrap-{{ item }}"
+        groups: bootstrap_targets
+        ansible_host: "{{ hostvars[item].ansible_host | default(item) }}"
+        ansible_port: "{{ hostvars[item].ansible_port | default(omit) }}"
+        ansible_user: root
+        ansible_python_interpreter: "{{ hostvars[item].ansible_python_interpreter | default(omit) }}"
+        ansible_ssh_private_key_file: "{{ bootstrap_root_private_key_file | default(omit) }}"
+        operator_user: "{{ hostvars[item].ansible_user }}"
+        operator_public_key_file: "{{ bootstrap_public_key_file_resolved }}"
+        source_inventory_host: "{{ item }}"
+      loop: "{{ bootstrap_inventory_hosts }}"
+      tags: bootstrap_plan
+
+- name: Bootstrap — Setup inventory operator user
+  hosts: "{{ groups['bootstrap_targets'] | default([]) }}"
+  gather_facts: false
+
+  tasks:
+    - name: Show bootstrap target
+      ansible.builtin.debug:
+        msg: "Bootstrapping {{ source_inventory_host }} as root; creating operator user `{{ operator_user }}`."
+
+    - name: Ensure 'sudo' is installed
+      apt:
+        name: sudo
+        state: present
+        update_cache: true
+
+    - name: Create operator user
+      user:
+        name: "{{ operator_user }}"
+        shell: /bin/bash
+        groups: sudo
+        append: true
+        create_home: true
+
+    - name: Setup passwordless sudo for operator user
+      copy:
+        content: "{{ operator_user }} ALL=(ALL) NOPASSWD:ALL"
+        dest: "/etc/sudoers.d/{{ operator_user }}"
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Deploy SSH public key for operator user
+      authorized_key:
+        user: "{{ operator_user }}"
+        state: present
+        key: "{{ lookup('file', operator_public_key_file) }}"
+
+    - name: Disable password authentication for SSH (hardening)
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?PasswordAuthentication'
+        line: 'PasswordAuthentication no'
+      notify: restart ssh
+
+  handlers:
+    - name: restart ssh
+      service:
+        name: ssh
+        state: restarted

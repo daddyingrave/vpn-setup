@@ -1,0 +1,4 @@
+---
+- import_playbook: check-data.yml
+- import_playbook: validate-render.yml
+- import_playbook: test-contracts.yml

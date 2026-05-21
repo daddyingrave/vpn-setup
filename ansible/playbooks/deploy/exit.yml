@@ -1,0 +1,28 @@
+---
+- name: Exit - deploy Xray configuration
+  hosts: exit
+  become: true
+  pre_tasks:
+    - name: Define Ansible project root
+      ansible.builtin.set_fact:
+        ansible_root: "{{ ansible_config_file | dirname }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Project xray_exit role input
+      ansible.builtin.set_fact:
+        xray_exit:
+          global:
+            xray: "{{ global.xray }}"
+          config: "{{ exit.xray }}"
+          secrets:
+            exit: "{{ secrets.exit }}"
+            relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+  roles:
+    - xray_exit

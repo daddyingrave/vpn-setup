@@ -1,0 +1,27 @@
+---
+# Shared settings used across all nodes and local ops playbooks.
+global:
+  # SSH connection defaults for managed hosts.
+  ssh:
+    # SSH port used by Ansible to connect to nodes.
+    port: 22
+  # Common Xray installation and runtime settings.
+  xray:
+    # Xray release to install on managed hosts.
+    version: "v26.5.3"
+    # Upstream installer entrypoint used by the install role.
+    install_url: "https://github.com/XTLS/Xray-install/raw/main/install-release.sh"
+    # Directory that stores the deployed Xray config and related assets.
+    config_dir: "/usr/local/etc/xray"
+    # Systemd service name for Xray on managed hosts.
+    service_name: "xray"
+    # Base logging policy rendered into Xray configs.
+    log:
+      # Access log sink. "none" disables the access log.
+      access: "none"
+      # Error log sink. Empty string sends output to stdout/journald.
+      error: ""
+      # Xray log verbosity level.
+      level: "error"
+      # Address masking mode used in Xray logs.
+      mask_address: "half"

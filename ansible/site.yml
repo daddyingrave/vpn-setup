@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# Xray Proxy Network — Full Deployment
+# =============================================================================
+# Usage:
+#   ansible-playbook playbooks/bootstrap.yml -i inventory.ini
+#   cd ansible
+#   ansible-playbook site.yml -i inventory.ini
+#
+# Run individual phases:
+#   ansible-playbook playbooks/deploy/infra.yml -i inventory.ini
+#   ansible-playbook playbooks/deploy/relay.yml -i inventory.ini
+#   ansible-playbook playbooks/deploy/exit.yml -i inventory.ini
+#   ansible-playbook playbooks/deploy/subscriptions.yml -i inventory.ini
+#   ansible-playbook playbooks/deploy/verify.yml -i inventory.ini
+# =============================================================================
+
+- import_playbook: playbooks/deploy/infra.yml
+- import_playbook: playbooks/deploy/relay.yml
+- import_playbook: playbooks/deploy/exit.yml
+- import_playbook: playbooks/deploy/subscriptions.yml
+- import_playbook: playbooks/deploy/verify.yml

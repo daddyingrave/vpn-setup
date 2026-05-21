@@ -1,0 +1,8 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy relay Xray configuration
+    options:
+      xray_relay:
+        type: dict
+        required: true

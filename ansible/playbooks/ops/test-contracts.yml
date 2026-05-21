@@ -1,0 +1,137 @@
+---
+- name: Assert cross-node contracts for the current Ansible data model
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+
+  pre_tasks:
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private subscription data
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_subscription_file }}"
+
+    - name: Load public global variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/all/00-global.yml"
+
+    - name: Load relay variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/relay/main.yml"
+
+    - name: Load exit variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/exit/main.yml"
+
+    - name: Load subscriptions variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/subscriptions/main.yml"
+
+  tasks:
+    - name: Assert canonical inventory host data
+      ansible.builtin.assert:
+        that:
+          - "'relay-node' in hostvars"
+          - "'exit-node' in hostvars"
+          - "'subscriptions-node' in hostvars"
+          - hostvars['relay-node'].ansible_host is defined
+          - hostvars['exit-node'].ansible_host is defined
+          - hostvars['subscriptions-node'].ansible_host is defined
+          - hostvars['subscriptions-node'].subscription_domain is defined
+        fail_msg: >-
+          Inventory must define relay-node, exit-node, and subscriptions-node
+          with the host fields consumed by the templates and ops playbooks.
+
+    - name: Build shared client URI entries
+      ansible.builtin.include_tasks: ../common/build-client-uris.yml
+      vars:
+        relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+        subscriptions_domain: "{{ hostvars['subscriptions-node'].subscription_domain }}"
+
+    - name: Assert generated client URI entries are complete
+      ansible.builtin.assert:
+        that:
+          - client_uri_entries | length == clients | length
+          - item.subscription_uri is search('^https://')
+          - item.vless_uri is search('^vless://')
+          - item.hysteria_uri is defined
+        fail_msg: "Generated client URI entries must include subscription, VLESS, and Hysteria fields."
+      loop: "{{ client_uri_entries }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Assert required global settings exist
+      ansible.builtin.assert:
+        that:
+          - global.xray.service_name | length > 0
+          - global.xray.config_dir | length > 0
+          - global.xray.log.level | length > 0
+        fail_msg: "Global Xray settings must define service_name, config_dir, and log.level."
+
+    - name: Assert relay-to-exit link contract exists
+      ansible.builtin.assert:
+        that:
+          - secrets.links.relay_to_exit.id | length > 0
+          - secrets.links.relay_to_exit.id != 'replace-me'
+          - relay.xray.outbound.exit_link.flow == exit.xray.inbound.relay_link.flow
+        fail_msg: "Relay and exit must agree on the relay_to_exit identity and flow."
+
+    - name: Assert Reality primary server names are included in their allowlists
+      ansible.builtin.assert:
+        that:
+          - relay.xray.inbound.vless.reality.primary_server_name in relay.xray.inbound.vless.reality.server_names
+          - exit.xray.inbound.relay_link.reality.primary_server_name in exit.xray.inbound.relay_link.reality.server_names
+        fail_msg: "Reality primary_server_name values must be present in server_names."
+
+    - name: Assert private Reality material exists for both nodes
+      ansible.builtin.assert:
+        that:
+          - secrets.relay.xray.reality.private_key | length > 0
+          - secrets.relay.xray.reality.private_key != 'replace-me'
+          - secrets.relay.xray.reality.public_key | length > 0
+          - secrets.relay.xray.reality.public_key != 'replace-me'
+          - secrets.relay.xray.reality.short_ids | length > 0
+          - "'replace-me' not in secrets.relay.xray.reality.short_ids"
+          - secrets.exit.xray.reality.private_key | length > 0
+          - secrets.exit.xray.reality.private_key != 'replace-me'
+          - secrets.exit.xray.reality.public_key | length > 0
+          - secrets.exit.xray.reality.public_key != 'replace-me'
+          - secrets.exit.xray.reality.short_ids | length > 0
+          - "'replace-me' not in secrets.exit.xray.reality.short_ids"
+          - secrets.links.relay_to_exit.id | length > 0
+          - secrets.links.relay_to_exit.id != 'replace-me'
+        fail_msg: "Private Reality keys and short IDs must be present for relay and exit."
+
+    - name: Assert client identifiers are unique
+      ansible.builtin.assert:
+        that:
+          - (clients | map(attribute='id') | list | unique | length) == (clients | length)
+          - (clients | map(attribute='hy2_auth') | list | unique | length) == (clients | length)
+        fail_msg: "Client UUIDs and Hysteria auth values must be unique."
+
+    - name: Assert subscription salt exists
+      ansible.builtin.assert:
+        that:
+          - subscription.salt | length > 0
+          - subscription.salt != 'replace-me'
+        fail_msg: "Subscription salt must be present to keep subscription URLs stable."
+
+    - name: Check subscription routing file exists
+      ansible.builtin.stat:
+        path: "{{ ansible_root }}/roles/happ_subscriptions/files/{{ subscriptions.app.route_file }}"
+      register: route_file_stat
+
+    - name: Assert subscription routing file exists
+      ansible.builtin.assert:
+        that:
+          - route_file_stat.stat.exists
+          - route_file_stat.stat.isreg
+        fail_msg: "subscriptions.app.route_file must resolve to an existing local file."

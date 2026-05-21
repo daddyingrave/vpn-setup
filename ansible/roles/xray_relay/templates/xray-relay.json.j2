@@ -1,0 +1,207 @@
+{% set xr = xray_relay -%}
+{% set gx = xr['global']['xray'] -%}
+{% set vx = xr['config']['inbound']['vless'] -%}
+{% set out = xr['config']['outbound']['exit_link'] -%}
+{% set hy = xr['hysteria'] -%}
+{% set sx = xr['secrets'] -%}
+{% set ep = xr['exit_endpoint'] -%}
+{
+  "api": {
+    "tag": "api",
+    "services": ["StatsService"],
+    "listen": "127.0.0.1:10085"
+  },
+  "stats": {},
+  "policy": {
+    "levels": {
+      "0": {
+        "statsUserUplink": true,
+        "statsUserDownlink": true
+      }
+    }
+  },
+  "log": {
+    "access": "{{ gx.log.access }}",
+    "error": "{{ gx.log.error }}",
+    "loglevel": "{{ gx.log.level }}",
+    "dnsLog": false,
+    "maskAddress": "{{ gx.log.mask_address }}"
+  },
+  "inbounds": [
+    {
+      "tag": "client-in",
+      "listen": "0.0.0.0",
+      "port": {{ vx.port }},
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+{% for client in xr['clients'] %}
+          {
+            "id": "{{ client.id }}"
+{% if client.name %}
+            ,"email": "{{ client.name }}"
+{% endif %}
+{% if vx.flow %}
+            ,"flow": "{{ vx.flow }}"
+{% endif %}
+          }{{ "," if not loop.last else "" }}
+{% endfor %}
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "{{ vx.transport.network }}",
+{% if vx.transport.network == 'xhttp' %}
+        "xhttpSettings": {
+          "path": "{{ vx.transport.xhttp.path }}",
+          "mode": "{{ vx.transport.xhttp.mode }}"
+        },
+{% endif %}
+        "security": "reality",
+        "realitySettings": {
+          "target": "{{ vx.reality.target }}",
+          "serverNames": {{ vx.reality.server_names | to_json }},
+          "privateKey": "{{ sx['relay']['xray']['reality']['private_key'] }}",
+          "shortIds": {{ sx['relay']['xray']['reality']['short_ids'] | to_json }}{% if vx.mldsa65.enabled %},
+          "mldsa65Seed": "{{ sx['relay']['xray']['mldsa65']['seed'] }}"
+{% endif %}
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": ["http", "tls", "quic"]
+      }
+    }{% if hy.enabled %},
+    {
+      "tag": "hy2-in",
+      "listen": "0.0.0.0",
+      "port": {{ hy.port }},
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "clients": [
+{% for client in xr['clients'] %}
+          {
+            "auth": "{{ client.hy2_auth }}"
+{% if client.name %}
+            ,"email": "{{ client.name }}"
+{% endif %}
+          }{{ "," if not loop.last else "" }}
+{% endfor %}
+        ]
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "alpn": ["h3"],
+          "certificates": [
+            {
+              "certificateFile": "{{ hy.tls.cert }}",
+              "keyFile": "{{ hy.tls.key }}"
+            }
+          ]
+        },
+        "hysteriaSettings": {
+          "version": 2
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": ["http", "tls", "quic"]
+      }
+    }
+{% endif %}
+  ],
+  "outbounds": [
+{% if out.fragment.enabled %}
+    {
+      "tag": "foreign-out",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "{{ ep.address }}",
+            "port": {{ ep.inbound.port }},
+            "users": [
+              {
+                "id": "{{ sx['relay_to_exit_id'] }}",
+                "encryption": "none",
+                "flow": "{{ out.flow }}"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "{{ ep.inbound.reality.primary_server_name }}",
+          "password": "{{ sx['exit']['xray']['reality']['public_key'] }}",
+          "shortId": "{{ sx['exit']['xray']['reality']['short_ids'][0] }}",
+          "fingerprint": "chrome"{% if ep.inbound.mldsa65.enabled %},
+          "mldsa65Verify": "{{ sx['exit']['xray']['mldsa65']['verify'] }}"
+{% endif %}
+        },
+        "sockopt": {
+          "dialerProxy": "fragment-out"
+        }
+      }
+    },
+    {
+      "tag": "fragment-out",
+      "protocol": "freedom",
+      "settings": {
+        "fragment": {
+          "packets": "{{ out.fragment.packets }}",
+          "length": "{{ out.fragment.length }}",
+          "interval": "{{ out.fragment.interval }}"
+        }
+      }
+    }
+{% else %}
+    {
+      "tag": "foreign-out",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "{{ ep.address }}",
+            "port": {{ ep.inbound.port }},
+            "users": [
+              {
+                "id": "{{ sx['relay_to_exit_id'] }}",
+                "encryption": "none",
+                "flow": "{{ out.flow }}"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "{{ ep.inbound.reality.primary_server_name }}",
+          "password": "{{ sx['exit']['xray']['reality']['public_key'] }}",
+          "shortId": "{{ sx['exit']['xray']['reality']['short_ids'][0] }}",
+          "fingerprint": "chrome"{% if ep.inbound.mldsa65.enabled %},
+          "mldsa65Verify": "{{ sx['exit']['xray']['mldsa65']['verify'] }}"
+{% endif %}
+        }
+      }
+    }
+{% endif %}
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["client-in"{% if hy.enabled %}, "hy2-in"{% endif %}],
+        "outboundTag": "foreign-out"
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+---
+- name: Xray nodes - enable and verify Xray
+  hosts: relay,exit
+  become: true
+  vars:
+    xray_verify:
+      service_name: "{{ global.xray.service_name }}"
+  roles:
+    - xray_verify

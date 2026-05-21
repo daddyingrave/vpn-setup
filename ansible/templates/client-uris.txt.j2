@@ -1,0 +1,21 @@
+# Xray Client Connection URIs
+# Generated: {{ '%Y-%m-%d %H:%M' | strftime }}
+# Relay: {{ relay_address }}:{{ relay.xray.inbound.vless.port }} | Transport: {{ relay.xray.inbound.vless.transport.network }}
+#
+# Import VLESS/Hysteria2 URIs into v2RayTun, v2rayN, Hiddify.
+# ─────────────────────────────────────────────────
+# Happ App Subscriptions
+{% for entry in client_uri_entries %}
+{{ entry.name }}: {{ entry.subscription_uri }}
+{% endfor %}
+# ─────────────────────────────────────────────────
+{% for entry in client_uri_entries %}
+
+# ── {{ entry.name }} ──
+# VLESS {{ relay.xray.inbound.vless.reality.primary_server_name }}
+{{ entry.vless_uri }}
+{% if entry.hysteria_uri %}
+# Hysteria2
+{{ entry.hysteria_uri }}
+{% endif %}
+{% endfor %}

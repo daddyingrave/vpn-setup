@@ -1,0 +1,64 @@
+---
+# SSH hardening: deploy key + disable password auth
+
+- name: Validate ssh_hardening input
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Ensure .ssh directory exists (root)
+  file:
+    path: /root/.ssh
+    state: directory
+    mode: "0700"
+  become: true
+
+- name: Deploy authorized SSH key (root)
+  authorized_key:
+    user: root
+    key: "{{ lookup('file', ssh_hardening.public_key_file) }}"
+    state: present
+  become: true
+
+- name: Ensure .ssh directory exists (login user)
+  file:
+    path: "~/.ssh"
+    state: directory
+    mode: "0700"
+  become: false
+  when: ssh_hardening.login_user != 'root'
+
+- name: Deploy authorized SSH key (login user)
+  authorized_key:
+    user: "{{ ssh_hardening.login_user }}"
+    key: "{{ lookup('file', ssh_hardening.public_key_file) }}"
+    state: present
+  become: true
+  when: ssh_hardening.login_user != 'root'
+
+- name: Disable password authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PasswordAuthentication"
+    line: "PasswordAuthentication no"
+  notify: restart sshd
+
+- name: Disable challenge-response authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?ChallengeResponseAuthentication"
+    line: "ChallengeResponseAuthentication no"
+  notify: restart sshd
+
+
+- name: Ensure PubkeyAuthentication is enabled
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PubkeyAuthentication"
+    line: "PubkeyAuthentication yes"
+  notify: restart sshd
+
+- name: Disable root login with password (permit key only)
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "^#?PermitRootLogin"
+    line: "PermitRootLogin prohibit-password"
+  notify: restart sshd

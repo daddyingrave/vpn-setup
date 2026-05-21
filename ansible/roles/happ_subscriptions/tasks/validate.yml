@@ -1,0 +1,34 @@
+---
+- name: Assert happ_subscriptions nginx input
+  ansible.builtin.assert:
+    that:
+      - happ_subscriptions.nginx.listen_port is number
+      - happ_subscriptions.nginx.service_name | length > 0
+      - happ_subscriptions.cloudflare.origin_only is boolean
+      - happ_subscriptions.cloudflare.allowed_ranges | length > 0
+      - happ_subscriptions.domain | length > 0
+      - happ_subscriptions.web_root | length > 0
+      - happ_subscriptions.subscription_dir | length > 0
+    fail_msg: "happ_subscriptions nginx and filesystem inputs are incomplete."
+
+- name: Assert happ_subscriptions payload input
+  ansible.builtin.assert:
+    that:
+      - happ_subscriptions.routing_b64 | length > 0
+      - happ_subscriptions.client_uri_entries | length > 0
+      - happ_subscriptions.local_render_dir | length > 0
+    fail_msg: "happ_subscriptions payload inputs are incomplete."
+
+- name: Assert each subscription client URI entry
+  ansible.builtin.assert:
+    that:
+      - item.name | length > 0
+      - item.id | length > 0
+      - item.subscription_hash | length > 0
+      - item.subscription_uri | length > 0
+      - item.vless_uri | length > 0
+      - item.hysteria_uri is defined
+    fail_msg: "Every client_uri_entry must include name, id, subscription_hash, subscription_uri, vless_uri, and hysteria_uri."
+  loop: "{{ happ_subscriptions.client_uri_entries }}"
+  loop_control:
+    label: "{{ item.name }}"

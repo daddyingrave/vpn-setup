@@ -1,0 +1,231 @@
+---
+# =============================================================================
+# Private Data Contract Check
+# =============================================================================
+# Verifies that the inventory points at the expected private data files, that
+# those files are present relative to the ansible/ directory, and that the
+# public variable roots exist.
+
+- name: Check private data contract
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+
+  pre_tasks:
+    - name: Assert inventory defines private file paths
+      assert:
+        that:
+          - private_secrets_file is defined
+          - private_secrets_file | length > 0
+          - private_clients_file is defined
+          - private_clients_file | length > 0
+          - private_subscription_file is defined
+          - private_subscription_file | length > 0
+        fail_msg: >-
+          Inventory must define `private_secrets_file`, `private_clients_file`,
+          and `private_subscription_file` in `[all:vars]`.
+
+    - name: Check configured private files
+      stat:
+        path: "{{ ansible_root }}/{{ item }}"
+      loop:
+        - "{{ private_secrets_file }}"
+        - "{{ private_clients_file }}"
+        - "{{ private_subscription_file }}"
+      register: _private_file_stats
+
+    - name: Assert configured private files exist
+      assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg
+        fail_msg: "Configured private file `{{ item.item }}` does not exist."
+      loop: "{{ _private_file_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Load configured private data files
+      include_vars:
+        file: "{{ ansible_root }}/{{ item }}"
+      loop:
+        - "{{ private_clients_file }}"
+        - "{{ private_secrets_file }}"
+        - "{{ private_subscription_file }}"
+      register: _private_data_load
+
+    - name: Load new public global variables
+      include_vars:
+        file: "{{ ansible_root }}/group_vars/all/00-global.yml"
+
+    - name: Load new relay variables
+      include_vars:
+        file: "{{ ansible_root }}/group_vars/relay/main.yml"
+
+    - name: Load new exit variables
+      include_vars:
+        file: "{{ ansible_root }}/group_vars/exit/main.yml"
+
+    - name: Load new subscriptions variables
+      include_vars:
+        file: "{{ ansible_root }}/group_vars/subscriptions/main.yml"
+
+    - name: Assert new public variable roots exist
+      assert:
+        that:
+          - global is defined
+          - relay is defined
+          - exit is defined
+          - subscriptions is defined
+        fail_msg: >-
+          Public variable roots must exist in group_vars/all, group_vars/relay,
+          group_vars/exit, and group_vars/subscriptions.
+
+    - name: Assert global source data shape
+      ansible.builtin.assert:
+        that:
+          - global is mapping
+          - global.ssh is mapping
+          - global.ssh.port is number
+          - global.xray is mapping
+          - global.xray.version | length > 0
+          - global.xray.install_url | length > 0
+          - global.xray.config_dir | length > 0
+          - global.xray.service_name | length > 0
+          - global.xray.log is mapping
+          - global.xray.log.access is defined
+          - global.xray.log.error is defined
+          - global.xray.log.level | length > 0
+          - global.xray.log.mask_address | length > 0
+        fail_msg: "global.* source data is incomplete."
+
+    - name: Assert relay source data shape
+      ansible.builtin.assert:
+        that:
+          - relay is mapping
+          - relay.xray.inbound.vless.port is number
+          - relay.xray.inbound.vless.flow | length > 0
+          - relay.xray.inbound.vless.transport.network | length > 0
+          - relay.xray.inbound.vless.reality.target | length > 0
+          - relay.xray.inbound.vless.reality.server_names | length > 0
+          - relay.xray.inbound.vless.reality.primary_server_name in relay.xray.inbound.vless.reality.server_names
+          - relay.xray.inbound.vless.mldsa65.enabled is boolean
+          - relay.xray.outbound.exit_link.flow | length > 0
+          - relay.xray.outbound.exit_link.fragment.enabled is boolean
+          - relay.hysteria.enabled is boolean
+          - relay.hysteria.port is number
+          - relay.hysteria.sni | length > 0
+          - relay.hysteria.tls.cert | length > 0
+          - relay.hysteria.tls.key | length > 0
+          - relay.monitor.enabled is boolean
+        fail_msg: "relay.* source data is incomplete."
+
+    - name: Assert exit source data shape
+      ansible.builtin.assert:
+        that:
+          - exit is mapping
+          - exit.xray.inbound.relay_link.port is number
+          - exit.xray.inbound.relay_link.flow | length > 0
+          - exit.xray.inbound.relay_link.reality.target | length > 0
+          - exit.xray.inbound.relay_link.reality.server_names | length > 0
+          - exit.xray.inbound.relay_link.reality.primary_server_name in exit.xray.inbound.relay_link.reality.server_names
+          - exit.xray.inbound.relay_link.mldsa65.enabled is boolean
+        fail_msg: "exit.* source data is incomplete."
+
+    - name: Assert subscriptions source data shape
+      ansible.builtin.assert:
+        that:
+          - subscriptions is mapping
+          - subscriptions.nginx.listen_port is number
+          - subscriptions.cloudflare.origin_only is boolean
+          - subscriptions.cloudflare.allowed_ranges | length > 0
+          - subscriptions.app.route_file | length > 0
+        fail_msg: "subscriptions.* source data is incomplete."
+
+    - name: Assert private clients list exists
+      ansible.builtin.assert:
+        that:
+          - clients is defined
+          - clients | type_debug == 'list'
+          - clients | length > 0
+        fail_msg: "Private clients file must define a non-empty `clients` list."
+
+    - name: Assert private client source data shape
+      ansible.builtin.assert:
+        that:
+          - item.id is defined
+          - item.id | length > 0
+          - item.id != 'replace-me'
+          - item.hy2_auth is defined
+          - item.hy2_auth | length > 0
+          - item.hy2_auth != 'replace-me'
+        fail_msg: "Each client must define non-placeholder id and hy2_auth."
+      loop: "{{ clients }}"
+      loop_control:
+        label: "{{ item.name | default(item.id) }}"
+
+    - name: Assert private secrets source data shape
+      ansible.builtin.assert:
+        that:
+          - secrets is defined
+          - secrets.relay is defined
+          - secrets.relay.xray is defined
+          - secrets.relay.xray.reality.private_key | length > 0
+          - secrets.relay.xray.reality.private_key != 'replace-me'
+          - secrets.relay.xray.reality.public_key | length > 0
+          - secrets.relay.xray.reality.public_key != 'replace-me'
+          - secrets.relay.xray.reality.short_ids | length > 0
+          - "'replace-me' not in secrets.relay.xray.reality.short_ids"
+          - secrets.relay.xray.mldsa65.seed | length > 0
+          - secrets.relay.xray.mldsa65.seed != 'replace-me'
+          - secrets.relay.xray.mldsa65.verify | length > 0
+          - secrets.relay.xray.mldsa65.verify != 'replace-me'
+          - secrets.exit is defined
+          - secrets.exit.xray is defined
+          - secrets.exit.xray.reality.private_key | length > 0
+          - secrets.exit.xray.reality.private_key != 'replace-me'
+          - secrets.exit.xray.reality.public_key | length > 0
+          - secrets.exit.xray.reality.public_key != 'replace-me'
+          - secrets.exit.xray.reality.short_ids | length > 0
+          - "'replace-me' not in secrets.exit.xray.reality.short_ids"
+          - secrets.exit.xray.mldsa65.seed | length > 0
+          - secrets.exit.xray.mldsa65.seed != 'replace-me'
+          - secrets.exit.xray.mldsa65.verify | length > 0
+          - secrets.exit.xray.mldsa65.verify != 'replace-me'
+          - secrets.links.relay_to_exit.id | length > 0
+          - secrets.links.relay_to_exit.id != 'replace-me'
+        fail_msg: >-
+          Private secrets must define non-placeholder relay, exit, and relay_to_exit values.
+
+    - name: Assert private subscription source data shape
+      ansible.builtin.assert:
+        that:
+          - subscription is defined
+          - subscription.salt | length > 0
+          - subscription.salt != 'replace-me'
+        fail_msg: "Private subscription file must define non-placeholder subscription.salt."
+
+    - name: Assert client identifiers are unique
+      ansible.builtin.assert:
+        that:
+          - (clients | map(attribute='id') | list | unique | length) == (clients | length)
+          - (clients | map(attribute='hy2_auth') | list | unique | length) == (clients | length)
+        fail_msg: "Client UUIDs and Hysteria auth values must be unique."
+
+    - name: Check subscription routing file exists
+      ansible.builtin.stat:
+        path: "{{ ansible_root }}/roles/happ_subscriptions/files/{{ subscriptions.app.route_file }}"
+      register: route_file_stat
+
+    - name: Assert subscription routing file exists
+      ansible.builtin.assert:
+        that:
+          - route_file_stat.stat.exists
+          - route_file_stat.stat.isreg
+        fail_msg: "subscriptions.app.route_file must resolve to an existing local file."
+
+  tasks:
+    - name: Confirm private data contract
+      debug:
+        msg: "Private data contract is satisfied."

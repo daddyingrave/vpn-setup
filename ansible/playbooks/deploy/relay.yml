@@ -1,0 +1,44 @@
+---
+- name: Relay - deploy Xray configuration
+  hosts: relay
+  become: true
+  pre_tasks:
+    - name: Define Ansible project root
+      ansible.builtin.set_fact:
+        ansible_root: "{{ ansible_config_file | dirname }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Assert single exit host exists
+      ansible.builtin.assert:
+        that:
+          - groups['exit'] | length == 1
+          - hostvars[groups['exit'][0]].ansible_host is defined
+        fail_msg: "Relay deployment requires exactly one exit host with ansible_host."
+
+    - name: Project xray_relay role input
+      ansible.builtin.set_fact:
+        xray_relay:
+          global:
+            xray: "{{ global.xray }}"
+          config: "{{ relay.xray }}"
+          hysteria: "{{ relay.hysteria }}"
+          clients: "{{ clients }}"
+          secrets:
+            relay: "{{ secrets.relay }}"
+            exit: "{{ secrets.exit }}"
+            relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+          exit_endpoint:
+            address: "{{ hostvars[groups['exit'][0]].ansible_host }}"
+            inbound: "{{ hostvars[groups['exit'][0]].exit.xray.inbound.relay_link }}"
+
+  roles:
+    - xray_relay
+    - role: xray_monitor
+      when: relay.monitor.enabled | bool

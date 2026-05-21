@@ -1,0 +1,31 @@
+---
+- name: Reset client URI entries
+  ansible.builtin.set_fact:
+    client_uri_entries: []
+
+- name: Build client URI entries
+  ansible.builtin.set_fact:
+    client_uri_entries: >-
+      {{ client_uri_entries + [{
+        'name': item.name,
+        'id': item.id,
+        'subscription_hash': ((item.id + subscription.salt) | hash('sha256')),
+        'subscription_uri': 'https://' ~ subscriptions_domain ~ '/sub/' ~ ((item.id + subscription.salt) | hash('sha256')),
+        'vless_uri': 'vless://' ~ item.id ~ '@' ~ relay_address ~ ':' ~ (relay.xray.inbound.vless.port | string)
+          ~ '?encryption=none'
+          ~ (('&flow=' ~ relay.xray.inbound.vless.flow) if relay.xray.inbound.vless.flow else '')
+          ~ '&security=reality&sni=' ~ relay.xray.inbound.vless.reality.primary_server_name
+          ~ '&fp=chrome&pbk=' ~ secrets.relay.xray.reality.public_key
+          ~ '&sid=' ~ secrets.relay.xray.reality.short_ids[0]
+          ~ '&type=' ~ relay.xray.inbound.vless.transport.network
+          ~ (('&path=' ~ relay.xray.inbound.vless.transport.xhttp.path ~ '&mode=' ~ relay.xray.inbound.vless.transport.xhttp.mode) if relay.xray.inbound.vless.transport.network == 'xhttp' else '')
+          ~ '#' ~ relay.xray.inbound.vless.reality.primary_server_name,
+        'hysteria_uri': (
+          'hysteria2://' ~ item.hy2_auth ~ '@' ~ relay_address ~ ':' ~ (relay.hysteria.port | string)
+          ~ '?insecure=1&sni=' ~ relay.hysteria.sni
+          ~ '#hysteria2'
+        ) if relay.hysteria.enabled else ''
+      }] }}
+  loop: "{{ clients }}"
+  loop_control:
+    label: "{{ item.name }}"

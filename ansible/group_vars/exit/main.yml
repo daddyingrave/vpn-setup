@@ -1,0 +1,27 @@
+---
+# Public configuration owned by the exit node.
+exit:
+  # Exit-side Xray ingress settings.
+  xray:
+    # Exit inbound definitions.
+    inbound:
+      # Private relay-to-exit VLESS + Reality listener.
+      relay_link:
+        # TCP port used by the relay to reach the exit node.
+        port: 443
+        # VLESS flow expected from the relay outbound.
+        flow: "xtls-rprx-vision"
+        # Reality camouflage settings for the relay-to-exit listener.
+        reality:
+          # Real TLS target mirrored by Reality on the exit.
+          target: "www.schneider-electric.com:443"
+          # Allowed SNI values accepted from the relay.
+          server_names:
+            - "www.schneider-electric.com"
+            - "schneider-electric.com"
+          # Preferred SNI expected from the relay outbound.
+          primary_server_name: "www.schneider-electric.com"
+        # Post-quantum Reality toggle for the relay-to-exit leg.
+        mldsa65:
+          # Enables ML-DSA-65 on the relay-to-exit leg.
+          enabled: true

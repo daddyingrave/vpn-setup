@@ -1,0 +1,105 @@
+{# Temporary test client config — runs locally on Mac, connects to remote servers #}
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "tag": "socks-full-chain",
+      "listen": "127.0.0.1",
+      "port": 10808,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    }{% if xray_test_client.relay.hysteria.enabled %},
+    {
+      "tag": "socks-hy2",
+      "listen": "127.0.0.1",
+      "port": 10810,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    }
+{% endif %}
+  ],
+  "outbounds": [
+    {
+      "tag": "full-chain",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "{{ xray_test_client.relay_address }}",
+            "port": {{ xray_test_client.relay.xray.inbound.vless.port }},
+            "users": [
+              {
+                "id": "{{ xray_test_client.client.id }}",
+                "encryption": "none"{% if xray_test_client.relay.xray.inbound.vless.flow %},
+                "flow": "{{ xray_test_client.relay.xray.inbound.vless.flow }}"
+{% endif %}
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "{{ xray_test_client.relay.xray.inbound.vless.transport.network }}",
+{% if xray_test_client.relay.xray.inbound.vless.transport.network == "xhttp" %}
+        "xhttpSettings": {
+          "path": "{{ xray_test_client.relay.xray.inbound.vless.transport.xhttp.path }}",
+          "mode": "{{ xray_test_client.relay.xray.inbound.vless.transport.xhttp.mode }}"
+        },
+{% endif %}
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "{{ xray_test_client.relay.xray.inbound.vless.reality.primary_server_name }}",
+          "fingerprint": "chrome",
+          "password": "{{ xray_test_client.secrets['relay'].xray.reality.public_key }}",
+          "shortId": "{{ xray_test_client.secrets['relay'].xray.reality.short_ids[0] }}"
+        }
+      }
+    }{% if xray_test_client.relay.hysteria.enabled %},
+    {
+      "tag": "hy2-chain",
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "address": "{{ xray_test_client.relay_address }}",
+        "port": {{ xray_test_client.relay.hysteria.port }}
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "allowInsecure": true,
+          "serverName": "{{ xray_test_client.relay.hysteria.sni }}",
+          "alpn": ["h3"]
+        },
+        "hysteriaSettings": {
+          "version": 2,
+          "auth": "{{ xray_test_client.client.hy2_auth }}"
+        }
+      }
+    }
+{% endif %}
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["socks-full-chain"],
+        "outboundTag": "full-chain"
+      }{% if xray_test_client.relay.hysteria.enabled %},
+      {
+        "type": "field",
+        "inboundTag": ["socks-hy2"],
+        "outboundTag": "hy2-chain"
+      }
+{% endif %}
+    ]
+  }
+}

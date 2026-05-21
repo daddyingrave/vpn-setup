@@ -1,0 +1,5 @@
+---
+- name: restart nginx
+  ansible.builtin.service:
+    name: "{{ happ_subscriptions.nginx.service_name }}"
+    state: restarted

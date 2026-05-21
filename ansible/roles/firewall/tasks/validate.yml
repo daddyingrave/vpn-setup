@@ -1,0 +1,6 @@
+---
+- name: Assert firewall role input
+  ansible.builtin.assert:
+    that:
+      - firewall.ssh_port is number
+    fail_msg: "firewall.ssh_port must be defined as a number."

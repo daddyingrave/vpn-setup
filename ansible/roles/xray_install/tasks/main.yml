@@ -1,0 +1,53 @@
+---
+# Install dependencies and Xray binary
+
+- name: Validate xray_install input
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Install dependencies
+  apt:
+    name:
+      - curl
+      - unzip
+      - openssl
+    state: present
+    update_cache: true
+
+- name: Get currently installed Xray version
+  command: /usr/local/bin/xray version
+  register: xray_current_version
+  changed_when: false
+  failed_when: false
+
+- name: Install or upgrade Xray to {{ xray_install.version }}
+  shell: >
+    bash <(curl -L {{ xray_install.install_url }})
+    {% if xray_install.version != 'latest' %}--version {{ xray_install.version }}{% endif %}
+  args:
+    executable: /bin/bash
+  when: >
+    xray_current_version.rc != 0
+    or xray_install.version == 'latest'
+    or xray_install.version.lstrip('v') not in xray_current_version.stdout
+
+- name: Ensure Xray config directory exists
+  file:
+    path: "{{ xray_install.config_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Ensure Xray systemd override directory exists
+  file:
+    path: "/etc/systemd/system/{{ xray_install.service_name }}.service.d"
+    state: directory
+    mode: "0755"
+
+- name: Drop unnecessary CAP_NET_ADMIN from Xray systemd unit
+  copy:
+    dest: "/etc/systemd/system/{{ xray_install.service_name }}.service.d/20-capabilities.conf"
+    mode: "0644"
+    content: |
+      [Service]
+      CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+      AmbientCapabilities=CAP_NET_BIND_SERVICE
+  notify: reload xray systemd

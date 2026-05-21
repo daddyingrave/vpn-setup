@@ -1,0 +1,80 @@
+---
+- name: Generate client share URIs from the node-first data model
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    client_uri_output_path: "{{ ansible_root }}/rendered/{{ client_uri_output_file | basename }}"
+
+  pre_tasks:
+    - name: Assert canonical host aliases exist
+      ansible.builtin.assert:
+        that:
+          - "'relay-node' in hostvars"
+          - "'subscriptions-node' in hostvars"
+          - hostvars['relay-node'].ansible_host is defined
+          - hostvars['subscriptions-node'].subscription_domain is defined
+          - client_uri_output_file is defined
+          - client_uri_output_file | length > 0
+        fail_msg: >-
+          Inventory must define relay-node, subscriptions-node, and client_uri_output_file
+          for URI generation.
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private subscription data
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_subscription_file }}"
+
+    - name: Load relay variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/relay/main.yml"
+
+  tasks:
+    - name: Build shared client URI entries
+      ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/build-client-uris.yml"
+      vars:
+        relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+        subscriptions_domain: "{{ hostvars['subscriptions-node'].subscription_domain }}"
+
+    - name: Show subscription URIs
+      ansible.builtin.debug:
+        msg: "{{ item.name }}: {{ item.subscription_uri }}"
+      loop: "{{ client_uri_entries }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Show transport URIs per client
+      ansible.builtin.debug:
+        msg: |
+          {{ item.name }}
+          VLESS: {{ item.vless_uri }}
+          Hysteria2: {{ item.hysteria_uri if item.hysteria_uri else '(disabled)' }}
+      loop: "{{ client_uri_entries }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Ensure client URI output directory exists
+      ansible.builtin.file:
+        path: "{{ client_uri_output_path | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Render client URI bundle
+      ansible.builtin.template:
+        src: ../../templates/client-uris.txt.j2
+        dest: "{{ client_uri_output_path }}"
+        mode: "0600"
+      vars:
+        relay_address: "{{ hostvars['relay-node'].ansible_host }}"
+
+    - name: Confirm URI bundle path
+      ansible.builtin.debug:
+        msg: "Client URIs saved to {{ client_uri_output_path }}"

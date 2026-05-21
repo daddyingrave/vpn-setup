@@ -1,0 +1,18 @@
+---
+# Deploy Xray exit configuration
+
+- name: Validate xray_exit input
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Deploy Xray exit config
+  template:
+    src: xray-exit.json.j2
+    dest: "{{ xray_exit.global.xray.config_dir }}/config.json"
+    mode: "0644"
+  notify: restart xray exit
+
+- name: Allow exit relay-link TCP port in UFW
+  ufw:
+    rule: allow
+    port: "{{ xray_exit.config.inbound.relay_link.port | string }}"
+    proto: tcp

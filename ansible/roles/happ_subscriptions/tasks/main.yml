@@ -1,0 +1,155 @@
+---
+- name: Validate happ_subscriptions input
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Install Nginx
+  apt:
+    name: nginx
+    state: present
+    update_cache: true
+
+- name: Generate self-signed TLS certificate for Nginx
+  command: >
+    openssl req -x509 -nodes -days 3650 -newkey rsa:2048
+    -keyout /etc/nginx/ssl-cert-snakeoil.key
+    -out /etc/nginx/ssl-cert-snakeoil.pem
+    -subj "/C=RU/ST=Moscow/L=Moscow/O=Happ/OU=Sub/CN={{ happ_subscriptions.domain }}"
+  args:
+    creates: /etc/nginx/ssl-cert-snakeoil.pem
+  notify: restart nginx
+
+- name: Ensure subscription directory exists
+  file:
+    path: "{{ happ_subscriptions.subscription_dir }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Deploy Nginx configuration
+  template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/sites-available/happ-subscriptions
+  notify: restart nginx
+
+- name: Enable Nginx configuration
+  file:
+    src: /etc/nginx/sites-available/happ-subscriptions
+    dest: /etc/nginx/sites-enabled/happ-subscriptions
+    state: link
+  notify: restart nginx
+
+- name: Remove default Nginx site
+  file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: restart nginx
+
+- name: Apply Nginx configuration before firewall changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure Nginx service is enabled and running
+  ansible.builtin.service:
+    name: "{{ happ_subscriptions.nginx.service_name }}"
+    state: started
+    enabled: true
+
+- name: Check Nginx HTTPS listener
+  ansible.builtin.command:
+    cmd: "ss -H -tln sport = :{{ happ_subscriptions.nginx.listen_port }}"
+  register: nginx_https_listener
+  changed_when: false
+  failed_when: false
+
+- name: Restart Nginx when HTTPS listener is stale
+  ansible.builtin.service:
+    name: "{{ happ_subscriptions.nginx.service_name }}"
+    state: restarted
+  when: nginx_https_listener.stdout | trim | length == 0
+
+- name: Verify Nginx HTTPS listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ happ_subscriptions.nginx.listen_port }}"
+    timeout: 5
+
+- name: Clear local temporary directory to prevent local orphans
+  file:
+    path: "{{ happ_subscriptions.local_render_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+- name: Create local temporary directory for rendered subscriptions
+  file:
+    path: "{{ happ_subscriptions.local_render_dir }}"
+    state: directory
+  delegate_to: localhost
+  become: false
+
+- name: Generate subscription files locally
+  template:
+    src: happ-sub.json.j2
+    dest: "{{ happ_subscriptions.local_render_dir }}/{{ client_subscription.subscription_hash }}"
+    mode: "0644"
+  loop: "{{ happ_subscriptions.client_uri_entries }}"
+  loop_control:
+    loop_var: client_subscription
+    label: "{{ client_subscription.name }}"
+  delegate_to: localhost
+  become: false
+
+- name: Upload all subscription files to server
+  copy:
+    src: "{{ happ_subscriptions.local_render_dir }}/"
+    dest: "{{ happ_subscriptions.subscription_dir }}/"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+
+- name: Find all files in remote subscription directory
+  find:
+    paths: "{{ happ_subscriptions.subscription_dir }}"
+    file_type: file
+  register: existing_sub_files
+
+- name: Remove orphaned subscription files on the server
+  file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ existing_sub_files.files }}"
+  when: item.path | basename not in (happ_subscriptions.client_uri_entries | map(attribute='subscription_hash') | list)
+
+- name: Remove stale broad Nginx HTTPS allow rule
+  ufw:
+    rule: allow
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    delete: true
+  when: happ_subscriptions.cloudflare.origin_only
+
+- name: Remove stale direct Nginx HTTPS deny rule
+  ufw:
+    rule: deny
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    delete: true
+  when: happ_subscriptions.cloudflare.origin_only
+
+- name: Allow Cloudflare HTTPS traffic to subscription origin
+  ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    comment: "subscriptions origin: allow Cloudflare HTTPS"
+  loop: "{{ happ_subscriptions.cloudflare.allowed_ranges }}"
+  when: happ_subscriptions.cloudflare.origin_only
+
+- name: Deny direct Nginx HTTPS traffic
+  ufw:
+    rule: deny
+    port: "{{ happ_subscriptions.nginx.listen_port | string }}"
+    proto: tcp
+    comment: "subscriptions origin: deny non-Cloudflare HTTPS"
+  when: happ_subscriptions.cloudflare.origin_only

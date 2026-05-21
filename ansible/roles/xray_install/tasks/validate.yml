@@ -1,0 +1,9 @@
+---
+- name: Assert xray_install role input
+  ansible.builtin.assert:
+    that:
+      - xray_install.version | length > 0
+      - xray_install.install_url | length > 0
+      - xray_install.config_dir | length > 0
+      - xray_install.service_name | length > 0
+    fail_msg: "xray_install must define version, install_url, config_dir, and service_name."

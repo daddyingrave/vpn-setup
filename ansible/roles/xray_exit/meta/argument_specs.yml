@@ -1,0 +1,8 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy exit Xray configuration
+    options:
+      xray_exit:
+        type: dict
+        required: true

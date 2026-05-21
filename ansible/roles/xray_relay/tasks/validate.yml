@@ -1,0 +1,77 @@
+---
+- name: Assert xray_relay global input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.global.xray.config_dir | length > 0
+      - xray_relay.global.xray.service_name | length > 0
+      - xray_relay.global.xray.log.level | length > 0
+      - xray_relay.global.xray.log.mask_address | length > 0
+    fail_msg: "xray_relay.global.xray is incomplete."
+
+- name: Assert xray_relay client inbound input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.config.inbound.vless.port is number
+      - xray_relay.config.inbound.vless.flow | length > 0
+      - xray_relay.config.inbound.vless.transport.network | length > 0
+      - xray_relay.config.inbound.vless.reality.target | length > 0
+      - xray_relay.config.inbound.vless.reality.server_names | length > 0
+      - xray_relay.config.inbound.vless.reality.primary_server_name in xray_relay.config.inbound.vless.reality.server_names
+      - xray_relay.config.inbound.vless.mldsa65.enabled is boolean
+    fail_msg: "xray_relay.config.inbound.vless is incomplete."
+
+- name: Assert xray_relay exit outbound input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.config.outbound.exit_link.flow | length > 0
+      - xray_relay.config.outbound.exit_link.fragment.enabled is boolean
+      - xray_relay.exit_endpoint.address | length > 0
+      - xray_relay.exit_endpoint.inbound.port is number
+      - xray_relay.exit_endpoint.inbound.reality.primary_server_name | length > 0
+    fail_msg: "xray_relay exit endpoint input is incomplete."
+
+- name: Assert xray_relay hysteria input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.hysteria.enabled is boolean
+      - xray_relay.hysteria.port is number
+      - xray_relay.hysteria.sni | length > 0
+      - xray_relay.hysteria.tls.cert | length > 0
+      - xray_relay.hysteria.tls.key | length > 0
+    fail_msg: "xray_relay.hysteria is incomplete."
+
+- name: Assert xray_relay clients input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.clients | length > 0
+      - item.id | length > 0
+      - item.hy2_auth | length > 0
+    fail_msg: "xray_relay.clients must contain id and hy2_auth for every client."
+  loop: "{{ xray_relay.clients }}"
+  loop_control:
+    label: "{{ item.name | default(item.id) }}"
+
+- name: Assert xray_relay secrets input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.secrets.relay.xray.reality.private_key | length > 0
+      - xray_relay.secrets.relay.xray.reality.public_key | length > 0
+      - xray_relay.secrets.relay.xray.reality.short_ids | length > 0
+      - xray_relay.secrets.exit.xray.reality.public_key | length > 0
+      - xray_relay.secrets.exit.xray.reality.short_ids | length > 0
+      - xray_relay.secrets.relay_to_exit_id | length > 0
+    fail_msg: "xray_relay secrets are incomplete."
+
+- name: Assert xray_relay ML-DSA relay material when enabled
+  ansible.builtin.assert:
+    that:
+      - xray_relay.secrets.relay.xray.mldsa65.seed | length > 0
+    fail_msg: "Relay ML-DSA seed is required when relay ML-DSA is enabled."
+  when: xray_relay.config.inbound.vless.mldsa65.enabled
+
+- name: Assert xray_relay ML-DSA exit material when enabled
+  ansible.builtin.assert:
+    that:
+      - xray_relay.secrets.exit.xray.mldsa65.verify | length > 0
+    fail_msg: "Exit ML-DSA verify value is required when exit ML-DSA is enabled."
+  when: xray_relay.exit_endpoint.inbound.mldsa65.enabled

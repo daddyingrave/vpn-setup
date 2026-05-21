@@ -1,0 +1,53 @@
+---
+- name: Subscriptions - deploy nginx and subscription payloads
+  hosts: subscriptions
+  become: true
+  pre_tasks:
+    - name: Define Ansible project root
+      ansible.builtin.set_fact:
+        ansible_root: "{{ ansible_config_file | dirname }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private subscription data
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_subscription_file }}"
+
+    - name: Assert single relay host exists
+      ansible.builtin.assert:
+        that:
+          - groups['relay'] | length == 1
+          - hostvars[groups['relay'][0]].ansible_host is defined
+        fail_msg: "Subscriptions deployment requires exactly one relay host with ansible_host."
+
+    - name: Read Happ routing rules
+      ansible.builtin.set_fact:
+        happ_routing_b64: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/files/' + subscriptions.app.route_file) | b64encode }}"
+
+    - name: Build shared client URI entries
+      ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/build-client-uris.yml"
+      vars:
+        relay: "{{ hostvars[groups['relay'][0]].relay }}"
+        relay_address: "{{ hostvars[groups['relay'][0]].ansible_host }}"
+        subscriptions_domain: "{{ subscription_domain }}"
+
+    - name: Project happ_subscriptions role input
+      ansible.builtin.set_fact:
+        happ_subscriptions:
+          nginx: "{{ subscriptions.nginx | combine({'service_name': 'nginx'}) }}"
+          cloudflare: "{{ subscriptions.cloudflare }}"
+          client_uri_entries: "{{ client_uri_entries }}"
+          routing_b64: "{{ happ_routing_b64 }}"
+          local_render_dir: "{{ ansible_root }}/rendered/happ_subs"
+          web_root: "/var/www/happ"
+          subscription_dir: "/var/www/happ/sub"
+          domain: "{{ subscription_domain }}"
+
+  roles:
+    - happ_subscriptions
