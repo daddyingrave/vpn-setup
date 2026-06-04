@@ -6,7 +6,7 @@
 
 - name: Copy Hysteria2 TLS certificate from local
   copy:
-    src: "{{ inventory_dir }}/local/{{ env }}/hysteria_cert.pem"
+    src: "{{ inventory_dir }}/{{ private_secrets_file | dirname }}/hysteria_cert.pem"
     dest: "{{ xray_relay.hysteria.tls.cert }}"
     owner: nobody
     group: nogroup
@@ -15,7 +15,7 @@
 
 - name: Copy Hysteria2 TLS key from local
   copy:
-    src: "{{ inventory_dir }}/local/{{ env }}/hysteria_key.pem"
+    src: "{{ inventory_dir }}/{{ private_secrets_file | dirname }}/hysteria_key.pem"
     dest: "{{ xray_relay.hysteria.tls.key }}"
     owner: nobody
     group: nogroup
