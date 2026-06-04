@@ -26,7 +26,10 @@ The relay server will no longer manage its own certificate lifecycle.
 ### 3. Client & Subscription Updates
 With the deterministic hash available globally via the secrets dictionary:
 - **`ansible/playbooks/common/build-client-uris.yml`**: Modify the Hysteria URI generation. Replace `?insecure=1` with `?pinSHA256={{ secrets.relay.hysteria.cert_hash }}`.
-- **`ansible/templates/xray-test-client.json.j2`**: In the Hysteria outbound `tlsSettings`, remove `"allowInsecure": true` and replace it with `"pinnedPeerCertSha256": "{{ xray_test_client.secrets.relay.hysteria.cert_hash }}"`.
+- **`ansible/templates/xray-test-client.json.j2`**: In the Hysteria outbound `tlsSettings`, remove `"allowInsecure": true` and replace it with `"pinnedPeerCertSha256": ["{{ xray_test_client.secrets.relay.hysteria.cert_hash }}"]` (must be an array).
+
+## SNI Validation Requirement
+Xray's QUIC implementation strictly validates the SNI against the server certificate, even when `pinnedPeerCertSha256` is used. Therefore, the certificate generated during the `prepare` phase **must** be created for the exact domain specified in `relay.hysteria.sni` (e.g. `vk.com`), rather than a generic name like `hysteria.local`. This requires loading the relay's variables into the `prepare` playbook.
 
 ## Data Flow
 1. Operator runs `prepare` playbooks locally.

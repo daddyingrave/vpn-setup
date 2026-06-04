@@ -20,14 +20,20 @@
 In `ansible/playbooks/prepare/generate-secrets.yml`, add the following tasks before or after the reality keys generation block. Make sure to use the `command` module similar to existing tasks.
 
 ```yaml
+- name: Load relay variables for certificate generation
+  ansible.builtin.include_vars:
+    file: "{{ ansible_root }}/group_vars/relay/main.yml"
+    name: relay_vars
+  when: not private_secrets_stat.stat.exists
+
 - name: Generate self-signed TLS certificate for Hysteria2
   command: >
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1
     -keyout {{ secrets_dir }}/hysteria_key.pem
     -out {{ secrets_dir }}/hysteria_cert.pem
     -days 3650 -nodes
-    -subj "/CN={{ relay.hysteria.sni | default('hysteria') }}"
-    -addext "subjectAltName=DNS:{{ relay.hysteria.sni | default('hysteria') }}"
+    -subj "/CN={{ relay_vars.relay.hysteria.sni }}"
+    -addext "subjectAltName=DNS:{{ relay_vars.relay.hysteria.sni }}"
     -addext "basicConstraints=critical,CA:FALSE"
     -addext "keyUsage=critical,digitalSignature,keyEncipherment"
     -addext "extendedKeyUsage=serverAuth"
@@ -124,7 +130,7 @@ In `ansible/templates/xray-test-client.json.j2`, under `outbounds` tag `hy2-chai
 ```diff
          "tlsSettings": {
 -          "allowInsecure": true,
-+          "pinnedPeerCertSha256": "{{ xray_test_client.secrets.relay.hysteria.cert_hash }}",
++          "pinnedPeerCertSha256": ["{{ xray_test_client.secrets.relay.hysteria.cert_hash }}"],
            "serverName": "{{ xray_test_client.relay.hysteria.sni }}",
 ```
 

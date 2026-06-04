@@ -75,7 +75,7 @@
         "network": "hysteria",
         "security": "tls",
         "tlsSettings": {
-          "pinnedPeerCertSha256": "{{ xray_test_client.secrets.relay.hysteria.cert_hash }}",
+          "pinnedPeerCertSha256": ["{{ xray_test_client.secrets.relay.hysteria.cert_hash }}"],
           "serverName": "{{ xray_test_client.relay.hysteria.sni }}",
           "alpn": ["h3"]
         },
