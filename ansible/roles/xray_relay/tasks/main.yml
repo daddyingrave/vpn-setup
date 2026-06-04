@@ -4,63 +4,24 @@
 - name: Validate xray_relay input
   ansible.builtin.import_tasks: validate.yml
 
-- name: Check existing Hysteria2 TLS cert CN
-  shell: >
-    openssl x509 -noout -subject -in {{ xray_relay.hysteria.tls.cert }} 2>/dev/null
-    | grep -oP 'CN\s*=\s*\K.*' | tr -d ' '
-  register: hy2_cert_cn
-  changed_when: false
-  failed_when: false
-  when: xray_relay.hysteria.enabled
-
-- name: Check existing Hysteria2 TLS cert SANs
-  shell: >
-    openssl x509 -noout -ext subjectAltName -in {{ xray_relay.hysteria.tls.cert }} 2>/dev/null
-    | grep -oP 'DNS:\K[^, ]+' | paste -sd ',' -
-  register: hy2_cert_sans
-  changed_when: false
-  failed_when: false
-  when: xray_relay.hysteria.enabled
-
-- name: Remove stale Hysteria2 TLS cert (identity mismatch)
-  file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - "{{ xray_relay.hysteria.tls.cert }}"
-    - "{{ xray_relay.hysteria.tls.key }}"
-  when: >
-    xray_relay.hysteria.enabled
-    and (
-      (hy2_cert_cn.rc == 0 and hy2_cert_cn.stdout != xray_relay.hysteria.sni)
-      or (hy2_cert_sans.rc == 0 and xray_relay.hysteria.sni not in hy2_cert_sans.stdout.split(','))
-    )
-
-- name: Generate self-signed TLS certificate for Hysteria2
-  command: >
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1
-    -keyout {{ xray_relay.hysteria.tls.key }}
-    -out {{ xray_relay.hysteria.tls.cert }}
-    -days 3650 -nodes
-    -subj "/CN={{ xray_relay.hysteria.sni }}"
-    -addext "subjectAltName=DNS:{{ xray_relay.hysteria.sni }}"
-    -addext "basicConstraints=critical,CA:FALSE"
-    -addext "keyUsage=critical,digitalSignature,keyEncipherment"
-    -addext "extendedKeyUsage=serverAuth"
-  args:
-    creates: "{{ xray_relay.hysteria.tls.cert }}"
-  when: xray_relay.hysteria.enabled
-
-- name: Set permissions on Hysteria2 TLS cert and key
-  file:
-    path: "{{ item }}"
+- name: Copy Hysteria2 TLS certificate from local
+  copy:
+    src: "{{ inventory_dir }}/local/{{ env }}/hysteria_cert.pem"
+    dest: "{{ xray_relay.hysteria.tls.cert }}"
     owner: nobody
     group: nogroup
     mode: "0600"
-  loop:
-    - "{{ xray_relay.hysteria.tls.cert }}"
-    - "{{ xray_relay.hysteria.tls.key }}"
   when: xray_relay.hysteria.enabled
+
+- name: Copy Hysteria2 TLS key from local
+  copy:
+    src: "{{ inventory_dir }}/local/{{ env }}/hysteria_key.pem"
+    dest: "{{ xray_relay.hysteria.tls.key }}"
+    owner: nobody
+    group: nogroup
+    mode: "0600"
+  when: xray_relay.hysteria.enabled
+
 
 - name: Verify Hysteria2 TLS cert exists
   stat:

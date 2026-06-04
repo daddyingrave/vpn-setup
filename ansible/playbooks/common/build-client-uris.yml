@@ -22,7 +22,7 @@
           ~ '#' ~ relay.xray.inbound.vless.reality.primary_server_name,
         'hysteria_uri': (
           'hysteria2://' ~ item.hy2_auth ~ '@' ~ relay_address ~ ':' ~ (relay.hysteria.port | string)
-          ~ '?insecure=1&sni=' ~ relay.hysteria.sni
+          ~ '?pinSHA256=' ~ secrets.relay.hysteria.cert_hash ~ '&sni=' ~ relay.hysteria.sni
           ~ '#hysteria2'
         ) if relay.hysteria.enabled else ''
       }] }}

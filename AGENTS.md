@@ -146,3 +146,11 @@ The subscription server is part of the deployed architecture, not an external co
 - This document is intentionally architecture-level only.
 - Do not treat it as the source of exact runtime values.
 - For any live detail, inspect the Ansible vars, templates, and inventory currently in the repo.
+
+## Working with specs and plans
+
+Specs must be saved under `.agents/specs`
+Plans must be saved under `.agents/plans`
+
+Plan/spec file name should start from the date in format 2026-12-24 followed by a short hyphen-delimited brief
+description.
