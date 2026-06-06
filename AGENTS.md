@@ -147,6 +147,15 @@ The subscription server is part of the deployed architecture, not an external co
 - Do not treat it as the source of exact runtime values.
 - For any live detail, inspect the Ansible vars, templates, and inventory currently in the repo.
 
+## Engineering Rules
+
+- Treat `ansible/` as the source of truth for runtime configuration.
+- Prefer inventory, `hostvars`, role inputs, and projected variables over hardcoded `group_vars` file loads.
+- Keep prepare, deploy, and ops responsibilities separate.
+- Do not redeploy from diagnostic or validation playbooks.
+- For behavior changes, add or update focused tests or validation checks.
+- Before reporting a change complete, run the narrow relevant checks plus `ansible-playbook playbooks/ops/validate.yml` when the change affects rendered config, contracts, subscriptions, or deployment behavior.
+
 ## Working with specs and plans
 
 Specs must be saved under `.agents/specs`
