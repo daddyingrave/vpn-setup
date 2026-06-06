@@ -40,7 +40,7 @@ Common inventory-selected paths are:
 
 - SNI and REALITY target selection stays outside deployment.
 - Use the scanner workflow to choose candidate targets, then record only the selected values in committed `group_vars/`.
-- After changing targets, run `ansible-playbook playbooks/ops/validate.yml`.
+- After changing targets, run `ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini`.
 
 ## Typical flow
 

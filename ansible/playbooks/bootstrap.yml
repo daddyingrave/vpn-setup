@@ -1,4 +1,6 @@
 ---
+- import_playbook: common/require-explicit-inventory.yml
+
 - name: Bootstrap — Build initial connection targets
   hosts: localhost
   gather_facts: false

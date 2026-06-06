@@ -216,7 +216,11 @@ So secrets creation is covered by the standard workflow. These prepare playbooks
 create missing local artifacts and preserve existing operator data.
 
 Use `inventory.example.ini` as the production template and keep the edited copy
-in `inventory.ini`.
+in `inventory_pro.ini`.
+
+This repository intentionally does not configure a default Ansible inventory.
+Always pass `-i inventory_pro.ini` for production or `-i inventory_test.ini` for
+test; playbook runs without an explicit inventory fail early.
 
 Run `bootstrap.yml` once for fresh hosts. Bootstrap connects as the initial
 provider login user and creates the non-root user from inventory `ansible_user`.
@@ -273,7 +277,7 @@ login. Run it before `site.yml` on fresh hosts:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/bootstrap.yml -i inventory.ini
+ansible-playbook playbooks/bootstrap.yml -i inventory_pro.ini
 ```
 
 The default public key installed by bootstrap is `keys/vpn.pub` from the
@@ -285,14 +289,14 @@ If root SSH requires a password, add `--ask-pass`. If root SSH requires a
 provider key different from the deployment key, pass it as:
 
 ```bash
-ansible-playbook playbooks/bootstrap.yml -i inventory.ini \
+ansible-playbook playbooks/bootstrap.yml -i inventory_pro.ini \
   -e bootstrap_root_private_key_file=/absolute/path/to/provider/root/key
 ```
 
 If root SSH is disabled, use the provider's sudo-capable login account:
 
 ```bash
-ansible-playbook playbooks/bootstrap.yml -i inventory.ini \
+ansible-playbook playbooks/bootstrap.yml -i inventory_pro.ini \
   -e bootstrap_login_user=ubuntu \
   -e bootstrap_login_private_key_file=/absolute/path/to/provider/key
 ```
@@ -307,7 +311,7 @@ To choose a different public key to install for the inventory user:
 ```bash
 cd ansible
 ansible-playbook playbooks/bootstrap.yml \
-  -i inventory.ini \
+  -i inventory_pro.ini \
   -e bootstrap_public_key_file=/absolute/path/to/id_ed25519.pub
 ```
 

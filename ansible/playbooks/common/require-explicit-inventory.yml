@@ -1,0 +1,18 @@
+---
+- name: Require explicit inventory selection
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_default_inventory_sources:
+      - /etc/ansible/hosts
+  tasks:
+    - name: Assert an explicit inventory was supplied
+      ansible.builtin.assert:
+        that:
+          - ansible_inventory_sources | default([]) | length > 0
+          - (ansible_inventory_sources | default([]) | difference(ansible_default_inventory_sources)) | length > 0
+        fail_msg: >-
+          Run this playbook with an explicit inventory, for example
+          `-i inventory_pro.ini` or `-i inventory_test.ini`. This repository
+          intentionally does not define a default inventory.

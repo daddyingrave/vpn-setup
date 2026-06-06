@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Test the live proxy chain from the local machine
   hosts: localhost
   connection: local

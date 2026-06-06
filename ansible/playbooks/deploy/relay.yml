@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Relay - deploy Xray configuration
   hosts: relay
   become: true

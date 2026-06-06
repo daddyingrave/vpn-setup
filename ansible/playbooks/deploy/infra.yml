@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Infrastructure - SSH hardening and base firewall
   hosts: all
   become: true

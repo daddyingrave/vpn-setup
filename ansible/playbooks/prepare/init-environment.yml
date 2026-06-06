@@ -1,4 +1,5 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
 - import_playbook: generate-clients.yml
 - import_playbook: generate-secrets.yml
 - import_playbook: generate-subscription-secret.yml

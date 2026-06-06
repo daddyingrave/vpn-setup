@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Assert cross-node contracts for the current Ansible data model
   hosts: localhost
   connection: local

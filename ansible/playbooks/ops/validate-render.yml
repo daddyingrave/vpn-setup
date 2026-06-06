@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Render and validate local configs against the preserved baseline
   hosts: localhost
   connection: local

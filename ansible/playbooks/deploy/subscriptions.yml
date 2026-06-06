@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Subscriptions - deploy nginx and subscription payloads
   hosts: subscriptions
   become: true

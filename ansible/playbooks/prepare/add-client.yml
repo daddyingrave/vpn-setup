@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Add a client to the selected local clients file
   hosts: localhost
   connection: local

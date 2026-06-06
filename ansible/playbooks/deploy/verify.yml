@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Xray nodes - enable and verify Xray
   hosts: relay,exit
   become: true

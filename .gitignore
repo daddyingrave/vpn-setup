@@ -30,7 +30,7 @@ ansible/tmp/
 ansible/rendered/
 ansible/local/
 ansible/vars/
-ansible/inventory.ini
+ansible/inventory_pro.ini
 ansible/inventory_test.ini
 ansible/inventory.local.ini
 ansible/inventory_*.local.ini

@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Exit - deploy Xray configuration
   hosts: exit
   become: true

@@ -1,4 +1,6 @@
 ---
+- import_playbook: ../common/require-explicit-inventory.yml
+
 - name: Generate client share URIs from the node-first data model
   hosts: localhost
   connection: local
