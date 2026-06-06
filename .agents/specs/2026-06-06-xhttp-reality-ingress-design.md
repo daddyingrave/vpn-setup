@@ -12,7 +12,7 @@ This change should rebuild the client-facing VLESS profile around `VLESS + XHTTP
 2. Make the relay client-facing VLESS configuration explicitly XHTTP-only.
 3. Keep the existing Hysteria2 configuration, cert generation, subscription URI, and firewall behavior unchanged.
 4. Keep the relay-to-exit private VLESS/REALITY/Vision hop unchanged.
-5. Keep the initial REALITY target/SNI as `max.ru` so the test rollout changes only the VLESS transport/profile shape.
+5. Use `www.apple.com` as the client-facing REALITY target/SNI for the Russia-path test rollout.
 6. Update subscription output so clients receive XHTTP VLESS links without any Vision flow parameter.
 7. Update validation and contracts so the old TCP/Vision client-ingress shape cannot silently survive.
 
@@ -41,10 +41,10 @@ relay:
           path: "/api/v1/push/events"
           mode: "packet-up"
         reality:
-          target: "max.ru:443"
+          target: "www.apple.com:443"
           server_names:
-            - "max.ru"
-          primary_server_name: "max.ru"
+            - "www.apple.com"
+          primary_server_name: "www.apple.com"
         mldsa65:
           enabled: false
 ```
@@ -78,8 +78,8 @@ The relay client-facing VLESS inbound should render:
     },
     "security": "reality",
     "realitySettings": {
-      "target": "max.ru:443",
-      "serverNames": ["max.ru"],
+      "target": "www.apple.com:443",
+      "serverNames": ["www.apple.com"],
       "privateKey": "<relay REALITY private key>",
       "shortIds": ["<short ids>"]
     }
@@ -120,7 +120,7 @@ Generated test-client config should use the same XHTTP settings as the relay:
     },
     "security": "reality",
     "realitySettings": {
-      "serverName": "max.ru",
+      "serverName": "www.apple.com",
       "fingerprint": "chrome",
       "password": "<relay REALITY public key>",
       "shortId": "<relay short id>"
@@ -132,7 +132,7 @@ Generated test-client config should use the same XHTTP settings as the relay:
 Generated VLESS share URIs should have this shape:
 
 ```text
-vless://<uuid>@<relay-ip>:443?encryption=none&security=reality&sni=max.ru&fp=chrome&pbk=<public-key>&sid=<short-id>&type=xhttp&path=%2Fapi%2Fv1%2Fpush%2Fevents&mode=packet-up#max.ru
+vless://<uuid>@<relay-ip>:443?encryption=none&security=reality&sni=www.apple.com&fp=chrome&pbk=<public-key>&sid=<short-id>&type=xhttp&path=%2Fapi%2Fv1%2Fpush%2Fevents&mode=packet-up#www.apple.com
 ```
 
 The `path` query value should be URL-encoded. The URI must not include `flow=`.
@@ -166,6 +166,7 @@ Existing Hysteria validation should stay unchanged.
 Update ops contract checks so rendered subscription content proves the new behavior:
 
 - Every VLESS URI contains `type=xhttp`.
+- Every VLESS URI contains `sni=www.apple.com`.
 - Every VLESS URI contains `path=%2Fapi%2Fv1%2Fpush%2Fevents`.
 - Every VLESS URI contains `mode=packet-up`.
 - No VLESS URI contains `flow=`.

@@ -20,12 +20,12 @@ relay:
         # Reality camouflage settings for the client-facing inbound.
         reality:
           # Real TLS target mirrored by Reality for client ingress.
-          target: "max.ru:443"
+          target: "www.apple.com:443"
           # Allowed SNI values accepted by the relay inbound.
           server_names:
-            - "max.ru"
+            - "www.apple.com"
           # Preferred SNI emitted in generated client configs.
-          primary_server_name: "max.ru"
+          primary_server_name: "www.apple.com"
         # Post-quantum Reality toggle for the client-facing leg.
         mldsa65:
           # Enables ML-DSA-65 on the client-to-relay leg.
