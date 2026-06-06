@@ -12,6 +12,7 @@
     group: nogroup
     mode: "0600"
   when: xray_relay.hysteria.enabled
+  notify: restart xray relay
 
 - name: Copy Hysteria2 TLS key from local
   copy:
@@ -21,6 +22,7 @@
     group: nogroup
     mode: "0600"
   when: xray_relay.hysteria.enabled
+  notify: restart xray relay
 
 
 - name: Verify Hysteria2 TLS cert exists

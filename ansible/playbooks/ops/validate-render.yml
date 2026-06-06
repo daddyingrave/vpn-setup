@@ -364,6 +364,8 @@
           - ec
           - -pkeyopt
           - ec_paramgen_curve:prime256v1
+          - -pkeyopt
+          - ec_param_enc:named_curve
           - -keyout
           - "{{ validation_dir }}/hy2-key.pem"
           - -out

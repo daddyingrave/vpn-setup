@@ -94,6 +94,7 @@
         "network": "hysteria",
         "security": "tls",
         "tlsSettings": {
+          "serverName": "{{ hy.sni }}",
           "alpn": ["h3"],
           "certificates": [
             {
