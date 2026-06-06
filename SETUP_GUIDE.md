@@ -26,7 +26,7 @@ echo "uuid7 ok: $uuid7_python"
 mkdir -p keys
 ssh-keygen -t ed25519 -f keys/vpn -N ''
 
-cp ansible/inventory.example.ini ansible/inventory_test.ini
+cp ansible/inventory_test.example.ini ansible/inventory_test.ini
 # Edit ansible/inventory_test.ini:
 # - relay-node ansible_host
 # - exit-node ansible_host

@@ -182,7 +182,7 @@
           ansible.builtin.assert:
             that:
               - xray_running.stdout == 'running'
-            fail_msg: "Local test Xray client failed to start. Log: {{ xray_log.stdout }}"
+            fail_msg: "Local test Xray client failed to start. Log: {{ xray_log.stdout | default('(no log)') }}"
 
         - name: Full chain connectivity test
           ansible.builtin.shell: >
