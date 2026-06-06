@@ -136,7 +136,9 @@
         that:
           - subscriptions.app.profile_update_interval_hours is number
           - subscriptions.app.profile_update_interval_hours | int >= 1
-        fail_msg: "subscriptions.app.profile_update_interval_hours must enable Happ subscription auto-update."
+          - subscriptions.app.profile_title | length > 0
+          - subscriptions.app.profile_title | length <= 25
+        fail_msg: "subscriptions.app profile metadata must be valid for Happ."
 
     - name: Check subscription routing file exists
       ansible.builtin.stat:

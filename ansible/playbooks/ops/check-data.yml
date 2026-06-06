@@ -148,6 +148,8 @@
           - subscriptions.cloudflare.allowed_ranges | length > 0
           - subscriptions.app.profile_update_interval_hours is number
           - subscriptions.app.profile_update_interval_hours | int >= 1
+          - subscriptions.app.profile_title | length > 0
+          - subscriptions.app.profile_title | length <= 25
           - subscriptions.app.route_file | length > 0
         fail_msg: "subscriptions.* source data is incomplete."
 

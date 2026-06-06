@@ -46,6 +46,7 @@
           cloudflare: "{{ subscriptions.cloudflare }}"
           client_uri_entries: "{{ client_uri_entries }}"
           profile_update_interval_hours: "{{ subscriptions.app.profile_update_interval_hours | int }}"
+          profile_title: "{{ subscriptions.app.profile_title }}"
           routing_b64: "{{ happ_routing_b64 }}"
           local_render_dir: "{{ ansible_root }}/rendered/happ_subs"
           web_root: "/var/www/happ"
