@@ -129,6 +129,13 @@
           - subscription.salt != 'replace-me'
         fail_msg: "Subscription salt must be present to keep subscription URLs stable."
 
+    - name: Assert Happ subscription auto-update interval is enabled
+      ansible.builtin.assert:
+        that:
+          - subscriptions.app.profile_update_interval_hours is number
+          - subscriptions.app.profile_update_interval_hours | int >= 1
+        fail_msg: "subscriptions.app.profile_update_interval_hours must enable Happ subscription auto-update."
+
     - name: Check subscription routing file exists
       ansible.builtin.stat:
         path: "{{ ansible_root }}/roles/happ_subscriptions/files/{{ subscriptions.app.route_file }}"

@@ -37,5 +37,7 @@ subscriptions:
       - "2c0f:f248::/32"
   # Subscription application assets and payload settings.
   app:
+    # Happ standard subscription auto-update interval, in hours.
+    profile_update_interval_hours: 1
     # Routing rules file embedded into generated subscription payloads.
     route_file: "happ-russia.json"

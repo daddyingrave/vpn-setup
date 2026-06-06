@@ -139,6 +139,7 @@
           nginx: "{{ subscriptions.nginx | combine({'service_name': 'nginx'}) }}"
           cloudflare: "{{ subscriptions.cloudflare }}"
           client_uri_entries: "{{ client_uri_entries }}"
+          profile_update_interval_hours: "{{ subscriptions.app.profile_update_interval_hours | int }}"
           routing_b64: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/files/' + subscriptions.app.route_file) | b64encode }}"
           local_render_dir: "{{ rendered_happ_dir }}"
           web_root: "/var/www/happ"
@@ -187,6 +188,20 @@
       loop_control:
         loop_var: client_subscription
         label: "{{ client_subscription.name }}"
+
+    - name: Assert Happ subscription payloads include auto-update metadata
+      ansible.builtin.assert:
+        that:
+          - "happ_payload is search('(?m)^#profile-update-interval: ' ~ (happ_subscriptions.profile_update_interval_hours | string) ~ '$')"
+          - "happ_payload is search('(?m)^happ://routing/onadd/')"
+          - "happ_payload is search('(?m)^vless://')"
+        fail_msg: "Rendered Happ subscription payload must include auto-update metadata, routing, and VLESS URI."
+      loop: "{{ happ_subscriptions.client_uri_entries }}"
+      loop_control:
+        loop_var: client_subscription
+        label: "{{ client_subscription.name }}"
+      vars:
+        happ_payload: "{{ lookup('file', rendered_happ_dir + '/' + client_subscription.subscription_hash) }}"
 
     - name: Render relay traffic monitor script
       ansible.builtin.template:

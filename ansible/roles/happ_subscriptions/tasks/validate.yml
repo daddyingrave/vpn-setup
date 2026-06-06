@@ -16,6 +16,8 @@
     that:
       - happ_subscriptions.routing_b64 | length > 0
       - happ_subscriptions.client_uri_entries | length > 0
+      - happ_subscriptions.profile_update_interval_hours is number
+      - happ_subscriptions.profile_update_interval_hours | int >= 1
       - happ_subscriptions.local_render_dir | length > 0
     fail_msg: "happ_subscriptions payload inputs are incomplete."
 
