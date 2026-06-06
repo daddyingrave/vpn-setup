@@ -16,7 +16,7 @@ relay:
           # HTTP path exposed by the XHTTP inbound.
           path: "/api/v1/push/events"
           # XHTTP upload mode used by generated clients.
-          mode: "packet-up"
+          mode: "stream-one"
         # Reality camouflage settings for the client-facing inbound.
         reality:
           # Real TLS target mirrored by Reality for client ingress.

@@ -39,7 +39,7 @@ relay:
         flow: ""
         xhttp:
           path: "/api/v1/push/events"
-          mode: "packet-up"
+          mode: "stream-one"
         reality:
           target: "www.apple.com:443"
           server_names:
@@ -74,7 +74,7 @@ The relay client-facing VLESS inbound should render:
     "network": "xhttp",
     "xhttpSettings": {
       "path": "/api/v1/push/events",
-      "mode": "packet-up"
+      "mode": "stream-one"
     },
     "security": "reality",
     "realitySettings": {
@@ -116,7 +116,7 @@ Generated test-client config should use the same XHTTP settings as the relay:
     "network": "xhttp",
     "xhttpSettings": {
       "path": "/api/v1/push/events",
-      "mode": "packet-up"
+      "mode": "stream-one"
     },
     "security": "reality",
     "realitySettings": {
@@ -132,7 +132,7 @@ Generated test-client config should use the same XHTTP settings as the relay:
 Generated VLESS share URIs should have this shape:
 
 ```text
-vless://<uuid>@<relay-ip>:443?encryption=none&security=reality&sni=www.apple.com&fp=chrome&pbk=<public-key>&sid=<short-id>&type=xhttp&path=%2Fapi%2Fv1%2Fpush%2Fevents&mode=packet-up#www.apple.com
+vless://<uuid>@<relay-ip>:443?encryption=none&security=reality&sni=www.apple.com&fp=chrome&pbk=<public-key>&sid=<short-id>&type=xhttp&path=%2Fapi%2Fv1%2Fpush%2Fevents&mode=stream-one#www.apple.com
 ```
 
 The `path` query value should be URL-encoded. The URI must not include `flow=`.
@@ -157,7 +157,7 @@ Update source-data and role validation so the new model is enforced:
 - `relay.xray.inbound.vless.reality.primary_server_name` must be present in `server_names`.
 - `relay.xray.inbound.vless.mldsa65.enabled` must remain boolean.
 
-The default and intended mode is `packet-up`. Other modes are allowed by validation because they are real Xray XHTTP modes, but committed vars should use `packet-up` for the initial test.
+The default and intended mode is `stream-one` for the current Russia-path performance test. Other modes are allowed by validation because they are real Xray XHTTP modes, but committed vars should use `stream-one` unless a target-network test proves it is blocked.
 
 Existing Hysteria validation should stay unchanged.
 
@@ -168,7 +168,7 @@ Update ops contract checks so rendered subscription content proves the new behav
 - Every VLESS URI contains `type=xhttp`.
 - Every VLESS URI contains `sni=www.apple.com`.
 - Every VLESS URI contains `path=%2Fapi%2Fv1%2Fpush%2Fevents`.
-- Every VLESS URI contains `mode=packet-up`.
+- Every VLESS URI contains `mode=stream-one`.
 - No VLESS URI contains `flow=`.
 - Hysteria URI checks remain unchanged.
 - Relay and exit still agree on the relay-to-exit identity and flow.
@@ -187,7 +187,7 @@ Expected rendered properties:
 
 - `xray-relay.json` client inbound has `streamSettings.network == "xhttp"`.
 - `xray-relay.json` client inbound has `xhttpSettings.path == "/api/v1/push/events"`.
-- `xray-relay.json` client inbound has `xhttpSettings.mode == "packet-up"`.
+- `xray-relay.json` client inbound has `xhttpSettings.mode == "stream-one"`.
 - `xray-relay.json` client VLESS users do not contain `flow`.
 - `xray-test-client.json` VLESS outbound has `network == "xhttp"`.
 - `xray-test-client.json` VLESS outbound does not contain user `flow`.

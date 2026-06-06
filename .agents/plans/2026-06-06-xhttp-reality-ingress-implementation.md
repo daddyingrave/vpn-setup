@@ -19,7 +19,7 @@ Add assertions to the existing "Assert generated client URI entries are complete
 ```yaml
 - item.vless_uri is search('([?&])type=xhttp([&#]|$)')
 - item.vless_uri is search('([?&])path=%2Fapi%2Fv1%2Fpush%2Fevents([&#]|$)')
-- item.vless_uri is search('([?&])mode=packet-up([&#]|$)')
+- item.vless_uri is search('([?&])mode=stream-one([&#]|$)')
 - item.vless_uri is not search('([?&])flow=')
 ```
 
@@ -42,7 +42,7 @@ Replace the current client-facing VLESS `flow` and `transport` settings with:
 flow: ""
 xhttp:
   path: "/api/v1/push/events"
-  mode: "packet-up"
+  mode: "stream-one"
 ```
 
 Keep these fields unchanged:
