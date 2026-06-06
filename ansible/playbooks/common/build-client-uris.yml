@@ -13,12 +13,12 @@
         'subscription_uri': 'https://' ~ subscriptions_domain ~ '/sub/' ~ ((item.id + subscription.salt) | hash('sha256')),
         'vless_uri': 'vless://' ~ item.id ~ '@' ~ relay_address ~ ':' ~ (relay.xray.inbound.vless.port | string)
           ~ '?encryption=none'
-          ~ (('&flow=' ~ relay.xray.inbound.vless.flow) if relay.xray.inbound.vless.flow else '')
           ~ '&security=reality&sni=' ~ relay.xray.inbound.vless.reality.primary_server_name
           ~ '&fp=chrome&pbk=' ~ secrets.relay.xray.reality.public_key
           ~ '&sid=' ~ secrets.relay.xray.reality.short_ids[0]
-          ~ '&type=' ~ relay.xray.inbound.vless.transport.network
-          ~ (('&path=' ~ relay.xray.inbound.vless.transport.xhttp.path ~ '&mode=' ~ relay.xray.inbound.vless.transport.xhttp.mode) if relay.xray.inbound.vless.transport.network == 'xhttp' else '')
+          ~ '&type=xhttp'
+          ~ '&path=' ~ (relay.xray.inbound.vless.xhttp.path | replace('/', '%2F'))
+          ~ '&mode=' ~ relay.xray.inbound.vless.xhttp.mode
           ~ '#' ~ relay.xray.inbound.vless.reality.primary_server_name,
         'hysteria_uri': (
           'hysteria2://' ~ item.hy2_auth ~ '@' ~ relay_address ~ ':' ~ (relay.hysteria.port | string)

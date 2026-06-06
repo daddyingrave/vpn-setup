@@ -12,8 +12,12 @@
   ansible.builtin.assert:
     that:
       - xray_relay.config.inbound.vless.port is number
-      - xray_relay.config.inbound.vless.flow | length > 0
-      - xray_relay.config.inbound.vless.transport.network | length > 0
+      - xray_relay.config.inbound.vless.flow is defined
+      - xray_relay.config.inbound.vless.flow | length == 0
+      - xray_relay.config.inbound.vless.transport is not defined
+      - xray_relay.config.inbound.vless.xhttp.path | length > 1
+      - xray_relay.config.inbound.vless.xhttp.path is search('^/')
+      - xray_relay.config.inbound.vless.xhttp.mode in ['packet-up', 'stream-up', 'stream-one', 'auto']
       - xray_relay.config.inbound.vless.reality.target | length > 0
       - xray_relay.config.inbound.vless.reality.server_names | length > 0
       - xray_relay.config.inbound.vless.reality.primary_server_name in xray_relay.config.inbound.vless.reality.server_names

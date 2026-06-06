@@ -62,6 +62,10 @@
           - client_uri_entries | length == clients | length
           - item.subscription_uri is search('^https://')
           - item.vless_uri is search('^vless://')
+          - item.vless_uri is search('([?&])type=xhttp([&#]|$)')
+          - item.vless_uri is search('([?&])path=%2Fapi%2Fv1%2Fpush%2Fevents([&#]|$)')
+          - item.vless_uri is search('([?&])mode=packet-up([&#]|$)')
+          - item.vless_uri is not search('([?&])flow=')
           - item.hysteria_uri is defined
         fail_msg: "Generated client URI entries must include subscription, VLESS, and Hysteria fields."
       loop: "{{ client_uri_entries }}"

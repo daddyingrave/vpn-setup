@@ -38,22 +38,18 @@
             "users": [
               {
                 "id": "{{ xray_test_client.client.id }}",
-                "encryption": "none"{% if xray_test_client.relay.xray.inbound.vless.flow %},
-                "flow": "{{ xray_test_client.relay.xray.inbound.vless.flow }}"
-{% endif %}
+                "encryption": "none"
               }
             ]
           }
         ]
       },
       "streamSettings": {
-        "network": "{{ xray_test_client.relay.xray.inbound.vless.transport.network }}",
-{% if xray_test_client.relay.xray.inbound.vless.transport.network == "xhttp" %}
+        "network": "xhttp",
         "xhttpSettings": {
-          "path": "{{ xray_test_client.relay.xray.inbound.vless.transport.xhttp.path }}",
-          "mode": "{{ xray_test_client.relay.xray.inbound.vless.transport.xhttp.mode }}"
+          "path": "{{ xray_test_client.relay.xray.inbound.vless.xhttp.path }}",
+          "mode": "{{ xray_test_client.relay.xray.inbound.vless.xhttp.mode }}"
         },
-{% endif %}
         "security": "reality",
         "realitySettings": {
           "serverName": "{{ xray_test_client.relay.xray.inbound.vless.reality.primary_server_name }}",

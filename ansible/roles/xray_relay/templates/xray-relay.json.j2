@@ -41,22 +41,17 @@
 {% if client.name %}
             ,"email": "{{ client.name }}"
 {% endif %}
-{% if vx.flow %}
-            ,"flow": "{{ vx.flow }}"
-{% endif %}
           }{{ "," if not loop.last else "" }}
 {% endfor %}
         ],
         "decryption": "none"
       },
       "streamSettings": {
-        "network": "{{ vx.transport.network }}",
-{% if vx.transport.network == 'xhttp' %}
+        "network": "xhttp",
         "xhttpSettings": {
-          "path": "{{ vx.transport.xhttp.path }}",
-          "mode": "{{ vx.transport.xhttp.mode }}"
+          "path": "{{ vx.xhttp.path }}",
+          "mode": "{{ vx.xhttp.mode }}"
         },
-{% endif %}
         "security": "reality",
         "realitySettings": {
           "target": "{{ vx.reality.target }}",

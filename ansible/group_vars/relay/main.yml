@@ -9,12 +9,14 @@ relay:
       vless:
         # Public TCP port exposed by the relay for VLESS clients.
         port: 443
-        # VLESS flow used on the client-to-relay leg.
-        flow: "xtls-rprx-vision"
-        # Underlying transport settings for the client-facing inbound.
-        transport:
-          # Network transport used by the VLESS inbound.
-          network: "tcp"
+        # Client-facing XHTTP does not use a VLESS flow.
+        flow: ""
+        # XHTTP transport settings for the client-facing inbound.
+        xhttp:
+          # HTTP path exposed by the XHTTP inbound.
+          path: "/api/v1/push/events"
+          # XHTTP upload mode used by generated clients.
+          mode: "packet-up"
         # Reality camouflage settings for the client-facing inbound.
         reality:
           # Real TLS target mirrored by Reality for client ingress.
@@ -22,7 +24,6 @@ relay:
           # Allowed SNI values accepted by the relay inbound.
           server_names:
             - "max.ru"
-            - "www.max.ru"
           # Preferred SNI emitted in generated client configs.
           primary_server_name: "max.ru"
         # Post-quantum Reality toggle for the client-facing leg.

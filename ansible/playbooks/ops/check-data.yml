@@ -105,8 +105,12 @@
         that:
           - relay is mapping
           - relay.xray.inbound.vless.port is number
-          - relay.xray.inbound.vless.flow | length > 0
-          - relay.xray.inbound.vless.transport.network | length > 0
+          - relay.xray.inbound.vless.flow is defined
+          - relay.xray.inbound.vless.flow | length == 0
+          - relay.xray.inbound.vless.transport is not defined
+          - relay.xray.inbound.vless.xhttp.path | length > 1
+          - relay.xray.inbound.vless.xhttp.path is search('^/')
+          - relay.xray.inbound.vless.xhttp.mode in ['packet-up', 'stream-up', 'stream-one', 'auto']
           - relay.xray.inbound.vless.reality.target | length > 0
           - relay.xray.inbound.vless.reality.server_names | length > 0
           - relay.xray.inbound.vless.reality.primary_server_name in relay.xray.inbound.vless.reality.server_names
