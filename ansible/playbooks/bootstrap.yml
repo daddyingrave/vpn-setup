@@ -1,10 +1,11 @@
 ---
-- name: Bootstrap — Build root connection targets
+- name: Bootstrap — Build initial connection targets
   hosts: localhost
   gather_facts: false
   vars:
     bootstrap_inventory_hosts: "{{ groups['all'] | difference(['localhost']) | sort }}"
     bootstrap_public_key_file_resolved: "{{ bootstrap_public_key_file | default(playbook_dir + '/../../keys/vpn.pub') }}"
+    bootstrap_login_user_resolved: "{{ bootstrap_login_user | default('root') }}"
 
   tasks:
     - name: Validate bootstrap inventory
@@ -14,19 +15,21 @@
           - hostvars[item].ansible_user is defined
           - hostvars[item].ansible_user | length > 0
           - hostvars[item].ansible_user != 'root'
-        fail_msg: "Inventory host `{{ item }}` must define non-root `ansible_user`; bootstrap creates that user and connects as root."
+        fail_msg: "Inventory host `{{ item }}` must define non-root `ansible_user`; bootstrap creates or updates that user."
       loop: "{{ bootstrap_inventory_hosts }}"
       tags: bootstrap_plan
 
-    - name: Add root bootstrap targets
+    - name: Add bootstrap targets
       ansible.builtin.add_host:
         name: "bootstrap-{{ item }}"
         groups: bootstrap_targets
         ansible_host: "{{ hostvars[item].ansible_host | default(item) }}"
         ansible_port: "{{ hostvars[item].ansible_port | default(omit) }}"
-        ansible_user: root
+        ansible_user: "{{ bootstrap_login_user_resolved }}"
         ansible_python_interpreter: "{{ hostvars[item].ansible_python_interpreter | default(omit) }}"
-        ansible_ssh_private_key_file: "{{ bootstrap_root_private_key_file | default(omit) }}"
+        ansible_ssh_private_key_file: "{{ bootstrap_login_private_key_file | default(bootstrap_root_private_key_file | default(hostvars[item].ansible_ssh_private_key_file | default(omit))) }}"
+        bootstrap_become: "{{ bootstrap_become | default(bootstrap_login_user_resolved != 'root') }}"
+        bootstrap_initial_login_user: "{{ bootstrap_login_user_resolved }}"
         operator_user: "{{ hostvars[item].ansible_user }}"
         operator_public_key_file: "{{ bootstrap_public_key_file_resolved }}"
         source_inventory_host: "{{ item }}"
@@ -36,11 +39,15 @@
 - name: Bootstrap — Setup inventory operator user
   hosts: "{{ groups['bootstrap_targets'] | default([]) }}"
   gather_facts: false
+  become: "{{ bootstrap_become | bool }}"
 
   tasks:
     - name: Show bootstrap target
       ansible.builtin.debug:
-        msg: "Bootstrapping {{ source_inventory_host }} as root; creating operator user `{{ operator_user }}`."
+        msg: >-
+          Bootstrapping {{ source_inventory_host }} as {{ bootstrap_initial_login_user }}
+          {{ 'with sudo' if bootstrap_become | bool else 'without sudo' }};
+          creating operator user `{{ operator_user }}`.
 
     - name: Ensure 'sudo' is installed
       apt:
