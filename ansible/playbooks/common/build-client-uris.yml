@@ -19,10 +19,10 @@
           ~ '&type=xhttp'
           ~ '&path=' ~ (relay.xray.inbound.vless.xhttp.path | replace('/', '%2F'))
           ~ '&mode=' ~ relay.xray.inbound.vless.xhttp.mode
-          ~ '#' ~ relay.xray.inbound.vless.reality.primary_server_name,
+          ~ '#VLESS',
         'hysteria_uri': 'hysteria2://' ~ item.hy2_auth ~ '@' ~ relay_address ~ ':' ~ (relay.hysteria.port | string)
           ~ '?pinSHA256=' ~ secrets.relay.hysteria.cert_hash ~ '&sni=' ~ relay.hysteria.sni
-          ~ '#hysteria2'
+          ~ '#Hysteria2'
       }] }}
   loop: "{{ clients }}"
   loop_control:

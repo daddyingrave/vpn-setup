@@ -219,7 +219,8 @@
           - "happ_payload is search('(?m)^#profile-update-interval: ' ~ (happ_subscriptions.profile_update_interval_hours | string) ~ '$')"
           - "happ_payload is search('(?m)^#profile-title: ' ~ (happ_subscriptions.profile_title | regex_escape) ~ '$')"
           - "happ_payload is search('(?m)^happ://routing/onadd/')"
-          - "happ_payload is search('(?m)^vless://')"
+          - "happ_payload is search('(?m)^vless://[^#\\n]+#VLESS$')"
+          - "happ_payload is search('(?m)^hysteria2://[^#\\n]+#Hysteria2$')"
         fail_msg: "Rendered Happ subscription payload must include profile metadata, routing, and VLESS URI."
       loop: "{{ happ_subscriptions.client_uri_entries }}"
       loop_control:

@@ -72,7 +72,9 @@
           - item.vless_uri is search('([?&])path=%2Fapi%2Fv1%2Fpush%2Fevents([&#]|$)')
           - item.vless_uri is search('([?&])mode=stream-one([&#]|$)')
           - item.vless_uri is not search('([?&])flow=')
+          - item.vless_uri is search('#VLESS$')
           - item.hysteria_uri is search('^hysteria2://')
+          - item.hysteria_uri is search('#Hysteria2$')
         fail_msg: "Generated client URI entries must include subscription, VLESS, and Hysteria fields."
       loop: "{{ client_uri_entries }}"
       loop_control:
