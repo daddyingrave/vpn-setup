@@ -13,6 +13,21 @@
     streaming_max_time: 2
     download_max_time: 300
     speed_test_url: "https://hel1-speed.hetzner.com/100MB.bin"
+    xray_test_client_defaults:
+      socks:
+        full_chain:
+          tag: "socks-full-chain"
+          listen: "127.0.0.1"
+          port: 10808
+        hysteria:
+          tag: "socks-hy2"
+          listen: "127.0.0.1"
+          port: 10810
+      outbounds:
+        vless:
+          tag: "full-chain"
+        hysteria:
+          tag: "hy2-chain"
 
   pre_tasks:
     - name: Assert canonical host aliases exist
@@ -133,12 +148,17 @@
     - block:
         - name: Project local test client context
           ansible.builtin.set_fact:
-            xray_test_client:
-              relay_address: "{{ hostvars['relay-node'].ansible_host }}"
-              relay: "{{ relay }}"
-              secrets:
-                relay: "{{ secrets.relay }}"
-              client: "{{ xray_live_test_client }}"
+            xray_test_client: >-
+              {{
+                xray_test_client_defaults | combine({
+                  'relay_address': hostvars['relay-node'].ansible_host,
+                  'relay': relay,
+                  'secrets': {
+                    'relay': secrets.relay
+                  },
+                  'client': xray_live_test_client
+                }, recursive=True)
+              }}
 
         - name: Render local test client config
           ansible.builtin.template:

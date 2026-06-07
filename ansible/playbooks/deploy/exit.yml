@@ -4,6 +4,18 @@
 - name: Exit - deploy Xray configuration
   hosts: exit
   become: true
+  vars:
+    xray_exit_config_defaults:
+      inbound:
+        relay_link:
+          listen: "0.0.0.0"
+      outbound:
+        direct:
+          settings:
+            noises:
+              - type: "rand"
+                packet: "100-200"
+                delay: "10-16"
   pre_tasks:
     - name: Define Ansible project root
       ansible.builtin.set_fact:
@@ -22,7 +34,7 @@
         xray_exit:
           global:
             xray: "{{ global.xray }}"
-          config: "{{ exit.xray }}"
+          config: "{{ xray_exit_config_defaults | combine(exit.xray, recursive=True) }}"
           secrets:
             exit: "{{ secrets.exit }}"
             relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"

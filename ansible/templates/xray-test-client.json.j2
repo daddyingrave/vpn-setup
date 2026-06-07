@@ -1,13 +1,19 @@
 {# Temporary test client config — runs locally on Mac, connects to remote servers #}
+{% set socks = xray_test_client.socks -%}
+{% set vless_socks = socks.full_chain -%}
+{% set hysteria_socks = socks.hysteria -%}
+{% set outbound_tags = xray_test_client.outbounds -%}
+{% set vless_outbound = outbound_tags.vless -%}
+{% set hysteria_outbound = outbound_tags.hysteria -%}
 {
   "log": {
     "loglevel": "warning"
   },
   "inbounds": [
     {
-      "tag": "socks-full-chain",
-      "listen": "127.0.0.1",
-      "port": 10808,
+      "tag": "{{ vless_socks.tag }}",
+      "listen": "{{ vless_socks.listen }}",
+      "port": {{ vless_socks.port }},
       "protocol": "socks",
       "settings": {
         "auth": "noauth",
@@ -15,9 +21,9 @@
       }
     },
     {
-      "tag": "socks-hy2",
-      "listen": "127.0.0.1",
-      "port": 10810,
+      "tag": "{{ hysteria_socks.tag }}",
+      "listen": "{{ hysteria_socks.listen }}",
+      "port": {{ hysteria_socks.port }},
       "protocol": "socks",
       "settings": {
         "auth": "noauth",
@@ -27,7 +33,7 @@
   ],
   "outbounds": [
     {
-      "tag": "full-chain",
+      "tag": "{{ vless_outbound.tag }}",
       "protocol": "vless",
       "settings": {
         "vnext": [
@@ -54,12 +60,14 @@
           "serverName": "{{ xray_test_client.relay.xray.inbound.vless.reality.primary_server_name }}",
           "fingerprint": "chrome",
           "password": "{{ xray_test_client.secrets['relay'].xray.reality.public_key }}",
-          "shortId": "{{ xray_test_client.secrets['relay'].xray.reality.short_ids[0] }}"
+          "shortId": "{{ xray_test_client.secrets['relay'].xray.reality.short_ids[0] }}"{% if xray_test_client.relay.xray.inbound.vless.mldsa65.enabled %},
+          "mldsa65Verify": "{{ xray_test_client.secrets.relay.xray.mldsa65.verify }}"
+{% endif %}
         }
       }
     },
     {
-      "tag": "hy2-chain",
+      "tag": "{{ hysteria_outbound.tag }}",
       "protocol": "hysteria",
       "settings": {
         "version": 2,
@@ -85,13 +93,13 @@
     "rules": [
       {
         "type": "field",
-        "inboundTag": ["socks-full-chain"],
-        "outboundTag": "full-chain"
+        "inboundTag": ["{{ vless_socks.tag }}"],
+        "outboundTag": "{{ vless_outbound.tag }}"
       },
       {
         "type": "field",
-        "inboundTag": ["socks-hy2"],
-        "outboundTag": "hy2-chain"
+        "inboundTag": ["{{ hysteria_socks.tag }}"],
+        "outboundTag": "{{ hysteria_outbound.tag }}"
       }
     ]
   }

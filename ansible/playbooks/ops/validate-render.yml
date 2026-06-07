@@ -12,6 +12,40 @@
     rendered_happ_dir: "{{ rendered_dir }}/happ_subs"
     validation_dir: "{{ rendered_dir }}/validation"
     compare_render_baseline: "{{ validate_render_compare_baseline | default(false) | bool }}"
+    xray_relay_config_defaults:
+      api:
+        listen: "127.0.0.1:10085"
+      inbound:
+        vless:
+          listen: "0.0.0.0"
+    xray_relay_hysteria_defaults:
+      listen: "0.0.0.0"
+    xray_exit_config_defaults:
+      inbound:
+        relay_link:
+          listen: "0.0.0.0"
+      outbound:
+        direct:
+          settings:
+            noises:
+              - type: "rand"
+                packet: "100-200"
+                delay: "10-16"
+    xray_test_client_defaults:
+      socks:
+        full_chain:
+          tag: "socks-full-chain"
+          listen: "127.0.0.1"
+          port: 10808
+        hysteria:
+          tag: "socks-hy2"
+          listen: "127.0.0.1"
+          port: 10810
+      outbounds:
+        vless:
+          tag: "full-chain"
+        hysteria:
+          tag: "hy2-chain"
     exact_baseline_files:
       - xray-relay.json
       - xray-exit.json
@@ -99,8 +133,8 @@
         xray_relay:
           global:
             xray: "{{ global.xray }}"
-          config: "{{ relay.xray }}"
-          hysteria: "{{ relay.hysteria }}"
+          config: "{{ xray_relay_config_defaults | combine(relay.xray, recursive=True) }}"
+          hysteria: "{{ xray_relay_hysteria_defaults | combine(relay.hysteria, recursive=True) }}"
           clients: "{{ clients }}"
           secrets:
             relay: "{{ secrets.relay }}"
@@ -138,7 +172,7 @@
         xray_exit:
           global:
             xray: "{{ global.xray }}"
-          config: "{{ exit.xray }}"
+          config: "{{ xray_exit_config_defaults | combine(exit.xray, recursive=True) }}"
           secrets:
             exit: "{{ secrets.exit }}"
             relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
@@ -275,12 +309,17 @@
 
     - name: Project local test client validation context
       ansible.builtin.set_fact:
-        xray_test_client:
-          relay_address: "{{ hostvars['relay-node'].ansible_host }}"
-          relay: "{{ relay }}"
-          secrets:
-            relay: "{{ secrets.relay }}"
-          client: "{{ clients[0] }}"
+        xray_test_client: >-
+          {{
+            xray_test_client_defaults | combine({
+              'relay_address': hostvars['relay-node'].ansible_host,
+              'relay': relay,
+              'secrets': {
+                'relay': secrets.relay
+              },
+              'client': clients[0]
+            }, recursive=True)
+          }}
 
     - name: Render local test client config
       ansible.builtin.template:

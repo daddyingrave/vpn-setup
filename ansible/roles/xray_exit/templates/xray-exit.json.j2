@@ -13,7 +13,7 @@
   "inbounds": [
     {
       "tag": "relay-in",
-      "listen": "0.0.0.0",
+      "listen": "{{ inb.listen }}",
       "port": {{ inb.port }},
       "protocol": "vless",
       "settings": {
@@ -48,15 +48,7 @@
     {
       "tag": "direct",
       "protocol": "freedom",
-      "settings": {
-        "noises": [
-          {
-            "type": "rand",
-            "packet": "100-200",
-            "delay": "10-16"
-          }
-        ]
-      }
+      "settings": {{ xe.config.outbound.direct.settings | to_json }}
     },
     {
       "tag": "block",

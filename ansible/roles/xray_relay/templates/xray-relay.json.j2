@@ -9,7 +9,7 @@
   "api": {
     "tag": "api",
     "services": ["StatsService"],
-    "listen": "127.0.0.1:10085"
+    "listen": "{{ xr.config.api.listen }}"
   },
   "stats": {},
   "policy": {
@@ -30,7 +30,7 @@
   "inbounds": [
     {
       "tag": "client-in",
-      "listen": "0.0.0.0",
+      "listen": "{{ vx.listen }}",
       "port": {{ vx.port }},
       "protocol": "vless",
       "settings": {
@@ -69,7 +69,7 @@
     },
     {
       "tag": "hy2-in",
-      "listen": "0.0.0.0",
+      "listen": "{{ hy.listen }}",
       "port": {{ hy.port }},
       "protocol": "hysteria",
       "settings": {

@@ -6,12 +6,14 @@
       - xray_relay.global.xray.service_name | length > 0
       - xray_relay.global.xray.log.level | length > 0
       - xray_relay.global.xray.log.mask_address | length > 0
+      - xray_relay.config.api.listen | length > 0
     fail_msg: "xray_relay.global.xray is incomplete."
 
 - name: Assert xray_relay client inbound input
   ansible.builtin.assert:
     that:
       - xray_relay.config.inbound.vless.port is number
+      - xray_relay.config.inbound.vless.listen | length > 0
       - xray_relay.config.inbound.vless.flow is defined
       - xray_relay.config.inbound.vless.flow | length == 0
       - xray_relay.config.inbound.vless.transport is not defined
@@ -38,6 +40,7 @@
   ansible.builtin.assert:
     that:
       - xray_relay.hysteria.port is number
+      - xray_relay.hysteria.listen | length > 0
       - xray_relay.hysteria.sni | length > 0
       - xray_relay.hysteria.tls.cert | length > 0
       - xray_relay.hysteria.tls.key | length > 0

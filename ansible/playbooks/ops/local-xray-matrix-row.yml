@@ -177,6 +177,117 @@
         client_pid: "{{ xray_matrix_current_work_dir }}/pids/client.pid"
         http_pid: "{{ xray_matrix_current_work_dir }}/pids/http.pid"
 
+- name: Project local matrix inputs for main config templates
+  ansible.builtin.set_fact:
+    xray_exit:
+      global:
+        xray: >-
+          {{
+            global.xray | combine({
+              'log': global.xray.log | combine({
+                'access': xray_matrix_context.paths.exit_access_log,
+                'error': xray_matrix_context.paths.exit_error_log
+              }, recursive=True)
+            }, recursive=True)
+          }}
+      config: >-
+        {{
+          exit.xray | combine({
+            'inbound': {
+              'relay_link': exit.xray.inbound.relay_link | combine({
+                'listen': '127.0.0.1',
+                'port': xray_matrix_ports.exit_vless | int
+              }, recursive=True)
+            },
+            'outbound': {
+              'direct': {
+                'settings': {
+                  'finalRules': [
+                    {
+                      'action': 'allow',
+                      'network': 'tcp',
+                      'ip': ['127.0.0.1'],
+                      'port': xray_matrix_ports.probe_http | string
+                    }
+                  ]
+                }
+              }
+            }
+          }, recursive=True)
+        }}
+      secrets:
+        exit: "{{ secrets.exit }}"
+        relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+    xray_relay:
+      global:
+        xray: >-
+          {{
+            global.xray | combine({
+              'log': global.xray.log | combine({
+                'access': xray_matrix_context.paths.relay_access_log,
+                'error': xray_matrix_context.paths.relay_error_log
+              }, recursive=True)
+            }, recursive=True)
+          }}
+      config: >-
+        {{
+          relay.xray | combine({
+            'api': {
+              'listen': '127.0.0.1:' ~ (xray_matrix_ports.relay_api | string)
+            },
+            'inbound': {
+              'vless': relay.xray.inbound.vless | combine({
+                'listen': '127.0.0.1',
+                'port': xray_matrix_ports.relay_vless | int
+              }, recursive=True)
+            }
+          }, recursive=True)
+        }}
+      hysteria: >-
+        {{
+          relay.hysteria | combine({
+            'listen': '127.0.0.1',
+            'port': xray_matrix_ports.relay_hysteria | int,
+            'tls': relay.hysteria.tls | combine({
+              'cert': xray_matrix_context.paths.hysteria_cert,
+              'key': xray_matrix_context.paths.hysteria_key
+            }, recursive=True)
+          }, recursive=True)
+        }}
+      clients:
+        - "{{ xray_matrix_client }}"
+      secrets:
+        relay: "{{ secrets.relay }}"
+        exit: "{{ secrets.exit }}"
+        relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+      exit_endpoint:
+        address: "127.0.0.1"
+        inbound: "{{ exit.xray.inbound.relay_link | combine({'port': xray_matrix_ports.exit_vless | int}, recursive=True) }}"
+    xray_test_client:
+      relay_address: "127.0.0.1"
+      relay:
+        xray:
+          inbound:
+            vless: "{{ relay.xray.inbound.vless | combine({'port': xray_matrix_ports.relay_vless | int}, recursive=True) }}"
+        hysteria: "{{ relay.hysteria | combine({'port': xray_matrix_ports.relay_hysteria | int}, recursive=True) }}"
+      secrets:
+        relay: "{{ secrets.relay }}"
+      client: "{{ xray_matrix_client }}"
+      socks:
+        full_chain:
+          tag: "socks-vless"
+          listen: "127.0.0.1"
+          port: "{{ xray_matrix_ports.client_vless_socks | int }}"
+        hysteria:
+          tag: "socks-hy2"
+          listen: "127.0.0.1"
+          port: "{{ xray_matrix_ports.client_hysteria_socks | int }}"
+      outbounds:
+        vless:
+          tag: "vless-chain"
+        hysteria:
+          tag: "hy2-chain"
+
 - name: Run local matrix row
   block:
     - name: Set failed stage to render
@@ -185,19 +296,19 @@
 
     - name: Render local exit config
       ansible.builtin.template:
-        src: ../../templates/local-xray-matrix/xray-exit.json.j2
+        src: ../../roles/xray_exit/templates/xray-exit.json.j2
         dest: "{{ xray_matrix_context.paths.exit_config }}"
         mode: "0600"
 
     - name: Render local relay config
       ansible.builtin.template:
-        src: ../../templates/local-xray-matrix/xray-relay.json.j2
+        src: ../../roles/xray_relay/templates/xray-relay.json.j2
         dest: "{{ xray_matrix_context.paths.relay_config }}"
         mode: "0600"
 
     - name: Render local client config
       ansible.builtin.template:
-        src: ../../templates/local-xray-matrix/xray-client.json.j2
+        src: ../../templates/xray-test-client.json.j2
         dest: "{{ xray_matrix_context.paths.client_config }}"
         mode: "0600"
 

@@ -368,8 +368,9 @@ ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 The first run downloads the Happ compatibility anchor version `v26.3.27` and
 the configured `global.xray.version` into `ansible/.cache/xray-matrix` for the
 detected local platform. Later runs reuse verified cached binaries. The playbook
-does not SSH to inventory hosts, does not restart services, and does not deploy
-anything.
+renders the main relay, exit, and shared test-client templates with local
+loopback values. It does not SSH to inventory hosts, does not restart services,
+and does not deploy anything.
 
 To select a specific client:
 

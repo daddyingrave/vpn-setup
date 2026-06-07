@@ -4,6 +4,15 @@
 - name: Relay - deploy Xray configuration
   hosts: relay
   become: true
+  vars:
+    xray_relay_config_defaults:
+      api:
+        listen: "127.0.0.1:10085"
+      inbound:
+        vless:
+          listen: "0.0.0.0"
+    xray_relay_hysteria_defaults:
+      listen: "0.0.0.0"
   pre_tasks:
     - name: Define Ansible project root
       ansible.builtin.set_fact:
@@ -29,8 +38,8 @@
         xray_relay:
           global:
             xray: "{{ global.xray }}"
-          config: "{{ relay.xray }}"
-          hysteria: "{{ relay.hysteria }}"
+          config: "{{ xray_relay_config_defaults | combine(relay.xray, recursive=True) }}"
+          hysteria: "{{ xray_relay_hysteria_defaults | combine(relay.hysteria, recursive=True) }}"
           clients: "{{ clients }}"
           secrets:
             relay: "{{ secrets.relay }}"

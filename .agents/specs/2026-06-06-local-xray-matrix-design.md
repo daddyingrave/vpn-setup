@@ -123,7 +123,7 @@ The renderer must patch host-facing values to loopback:
 - Hysteria certificate and key paths should point at local work-directory files.
 - Xray log paths should point at work-directory logs.
 
-The first implementation may use dedicated local-test templates if that is clearer than repeatedly patching production templates. The important rule is that test templates must stay contract-compatible with production templates and must be covered by focused regression tests.
+The matrix must render the main relay, exit, and shared test-client templates with local projected variables. Dedicated local config templates are intentionally not allowed because they can drift from deployment behavior.
 
 ### 3. Process Supervisor
 
