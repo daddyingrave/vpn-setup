@@ -14,8 +14,6 @@
 # ── {{ entry.name }} ──
 # VLESS {{ relay.xray.inbound.vless.reality.primary_server_name }}
 {{ entry.vless_uri }}
-{% if entry.hysteria_uri %}
 # Hysteria2
 {{ entry.hysteria_uri }}
-{% endif %}
 {% endfor %}

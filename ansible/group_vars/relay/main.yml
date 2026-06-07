@@ -48,8 +48,6 @@ relay:
           interval: "10-20"
   # Relay-side Hysteria2 ingress settings.
   hysteria:
-    # Master toggle for the Hysteria2 inbound.
-    enabled: true
     # Public UDP port exposed by the relay for Hysteria2 clients.
     port: 443
     # TLS server name presented by the Hysteria2 endpoint.

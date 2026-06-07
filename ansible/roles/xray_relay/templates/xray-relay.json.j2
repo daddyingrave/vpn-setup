@@ -66,7 +66,7 @@
         "enabled": true,
         "destOverride": ["http", "tls", "quic"]
       }
-    }{% if hy.enabled %},
+    },
     {
       "tag": "hy2-in",
       "listen": "0.0.0.0",
@@ -107,7 +107,6 @@
         "destOverride": ["http", "tls", "quic"]
       }
     }
-{% endif %}
   ],
   "outbounds": [
 {% if out.fragment.enabled %}
@@ -188,14 +187,24 @@
         }
       }
     }
-{% endif %}
+{% endif %},
+    {
+      "tag": "block",
+      "protocol": "blackhole"
+    }
   ],
   "routing": {
     "domainStrategy": "AsIs",
     "rules": [
       {
         "type": "field",
-        "inboundTag": ["client-in"{% if hy.enabled %}, "hy2-in"{% endif %}],
+        "inboundTag": ["client-in", "hy2-in"],
+        "protocol": ["bittorrent"],
+        "outboundTag": "block"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["client-in", "hy2-in"],
         "outboundTag": "foreign-out"
       }
     ]

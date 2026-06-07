@@ -13,7 +13,7 @@
         "auth": "noauth",
         "udp": true
       }
-    }{% if xray_test_client.relay.hysteria.enabled %},
+    },
     {
       "tag": "socks-hy2",
       "listen": "127.0.0.1",
@@ -24,7 +24,6 @@
         "udp": true
       }
     }
-{% endif %}
   ],
   "outbounds": [
     {
@@ -58,7 +57,7 @@
           "shortId": "{{ xray_test_client.secrets['relay'].xray.reality.short_ids[0] }}"
         }
       }
-    }{% if xray_test_client.relay.hysteria.enabled %},
+    },
     {
       "tag": "hy2-chain",
       "protocol": "hysteria",
@@ -81,7 +80,6 @@
         }
       }
     }
-{% endif %}
   ],
   "routing": {
     "rules": [
@@ -89,13 +87,12 @@
         "type": "field",
         "inboundTag": ["socks-full-chain"],
         "outboundTag": "full-chain"
-      }{% if xray_test_client.relay.hysteria.enabled %},
+      },
       {
         "type": "field",
         "inboundTag": ["socks-hy2"],
         "outboundTag": "hy2-chain"
       }
-{% endif %}
     ]
   }
 }

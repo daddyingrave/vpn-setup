@@ -15,10 +15,10 @@ Traffic has two explicit hops:
 - client ingress: client to relay
 - private egress hop: relay to exit
 
-The relay exposes two client-facing transports:
+The relay exposes two always-on client-facing transports:
 
 - VLESS over REALITY
-- Hysteria as an alternative UDP-based path
+- Hysteria as a UDP-based path
 
 The exit accepts only relay traffic and forwards it to the public internet.
 
@@ -151,6 +151,9 @@ The subscription server is part of the deployed architecture, not an external co
 
 - Treat `ansible/` as the source of truth for runtime configuration.
 - Prefer inventory, `hostvars`, role inputs, and projected variables over hardcoded `group_vars` file loads.
+- Never edit, rewrite, rename, read for values, stage, commit, or otherwise touch `ansible/inventory_pro.ini`; it is private operator state.
+- Never run Ansible or any other command with `ansible/inventory_pro.ini` or `-i inventory_pro.ini`. Use a non-production inventory such as `inventory_test.ini` for validation.
+- VLESS and Hysteria are mandatory relay client transports; do not add enable/disable flags or conditional deployment paths for either transport.
 - Keep prepare, deploy, and ops responsibilities separate.
 - Do not redeploy from diagnostic or validation playbooks.
 - For behavior changes, add or update focused tests or validation checks.

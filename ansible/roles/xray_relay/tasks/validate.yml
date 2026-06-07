@@ -37,7 +37,6 @@
 - name: Assert xray_relay hysteria input
   ansible.builtin.assert:
     that:
-      - xray_relay.hysteria.enabled is boolean
       - xray_relay.hysteria.port is number
       - xray_relay.hysteria.sni | length > 0
       - xray_relay.hysteria.tls.cert | length > 0

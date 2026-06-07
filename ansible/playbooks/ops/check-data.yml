@@ -119,7 +119,6 @@
           - relay.xray.inbound.vless.mldsa65.enabled is boolean
           - relay.xray.outbound.exit_link.flow | length > 0
           - relay.xray.outbound.exit_link.fragment.enabled is boolean
-          - relay.hysteria.enabled is boolean
           - relay.hysteria.port is number
           - relay.hysteria.sni | length > 0
           - relay.hysteria.tls.cert | length > 0

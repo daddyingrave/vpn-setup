@@ -236,7 +236,6 @@
           register: hy2_google
           changed_when: false
           failed_when: false
-          when: relay.hysteria.enabled
 
         - name: Hysteria YouTube test
           ansible.builtin.shell: >
@@ -247,7 +246,6 @@
           register: hy2_youtube
           changed_when: false
           failed_when: false
-          when: relay.hysteria.enabled
 
         - name: Hysteria streaming test
           ansible.builtin.shell: >
@@ -259,7 +257,6 @@
           register: hy2_stream
           changed_when: false
           failed_when: false
-          when: relay.hysteria.enabled
 
         - name: Hysteria sustained download test
           ansible.builtin.shell: >
@@ -270,7 +267,6 @@
           register: hy2_download
           changed_when: false
           failed_when: false
-          when: relay.hysteria.enabled
 
         - name: Assert full chain tests passed
           ansible.builtin.assert:
@@ -299,7 +295,6 @@
               YouTube: {{ hy2_youtube.stdout if hy2_youtube.rc == 0 else hy2_youtube.stderr }}
               Stream: {{ hy2_stream.stdout if hy2_stream.rc in [0, 28] else hy2_stream.stderr }}
               Download: {{ hy2_download.stdout if hy2_download.rc == 0 else hy2_download.stderr }}
-          when: relay.hysteria.enabled
 
       always:
         - name: Stop local test Xray client and remove temporary files

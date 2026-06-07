@@ -58,7 +58,7 @@
         msg: |
           {{ item.name }}
           VLESS: {{ item.vless_uri }}
-          Hysteria2: {{ item.hysteria_uri if item.hysteria_uri else '(disabled)' }}
+          Hysteria2: {{ item.hysteria_uri }}
       loop: "{{ client_uri_entries }}"
       loop_control:
         label: "{{ item.name }}"

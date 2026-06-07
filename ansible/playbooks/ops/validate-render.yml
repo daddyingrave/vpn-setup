@@ -113,6 +113,23 @@
         dest: "{{ rendered_dir }}/xray-relay.json"
         mode: "0644"
 
+    - name: Parse rendered relay Xray config
+      ansible.builtin.set_fact:
+        rendered_relay_config: "{{ lookup('file', rendered_dir + '/xray-relay.json') | from_json }}"
+
+    - name: Assert relay blocks BitTorrent before forwarding client traffic
+      ansible.builtin.assert:
+        that:
+          - rendered_relay_config.outbounds | selectattr('tag', 'equalto', 'block') | selectattr('protocol', 'equalto', 'blackhole') | list | length == 1
+          - rendered_relay_config.routing.rules | length >= 2
+          - rendered_relay_config.routing.rules[0].type == 'field'
+          - rendered_relay_config.routing.rules[0].outboundTag == 'block'
+          - "'bittorrent' in rendered_relay_config.routing.rules[0].protocol"
+          - "'client-in' in rendered_relay_config.routing.rules[0].inboundTag"
+          - "'hy2-in' in rendered_relay_config.routing.rules[0].inboundTag"
+          - rendered_relay_config.routing.rules[1].outboundTag == 'foreign-out'
+        fail_msg: "Relay routing must block BitTorrent on client inbounds before forwarding other client traffic."
+
     - name: Project xray_exit validation input
       ansible.builtin.set_fact:
         xray_exit:
@@ -395,7 +412,6 @@
           - -subj
           - "/CN={{ relay.hysteria.sni }}"
       changed_when: false
-      when: relay.hysteria.enabled
 
     - name: Copy relay config for local semantic validation
       ansible.builtin.command:
@@ -411,7 +427,6 @@
         regexp: "{{ relay.hysteria.tls.cert | regex_escape }}"
         replace: "{{ validation_dir }}/hy2-cert.pem"
       changed_when: false
-      when: relay.hysteria.enabled
 
     - name: Patch relay validation key path
       ansible.builtin.replace:
@@ -419,7 +434,6 @@
         regexp: "{{ relay.hysteria.tls.key | regex_escape }}"
         replace: "{{ validation_dir }}/hy2-key.pem"
       changed_when: false
-      when: relay.hysteria.enabled
 
     - name: Validate relay config semantics
       ansible.builtin.command:

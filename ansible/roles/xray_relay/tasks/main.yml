@@ -11,7 +11,6 @@
     owner: nobody
     group: nogroup
     mode: "0600"
-  when: xray_relay.hysteria.enabled
   notify: restart xray relay
 
 - name: Copy Hysteria2 TLS key from local
@@ -21,7 +20,6 @@
     owner: nobody
     group: nogroup
     mode: "0600"
-  when: xray_relay.hysteria.enabled
   notify: restart xray relay
 
 
@@ -29,12 +27,11 @@
   stat:
     path: "{{ xray_relay.hysteria.tls.cert }}"
   register: hy2_cert_stat
-  when: xray_relay.hysteria.enabled
 
 - name: Fail if Hysteria2 TLS cert is missing
   fail:
     msg: "Hysteria2 TLS cert not found at {{ xray_relay.hysteria.tls.cert }}. Check openssl is installed and cert generation succeeded."
-  when: xray_relay.hysteria.enabled and not hy2_cert_stat.stat.exists
+  when: not hy2_cert_stat.stat.exists
 
 - name: Deploy Xray relay config
   template:
@@ -54,11 +51,10 @@
     rule: allow
     port: "{{ xray_relay.hysteria.port | string }}"
     proto: udp
-  when: xray_relay.hysteria.enabled
 
 - name: Allow Hysteria2 UDP hopping ports in UFW
   ufw:
     rule: allow
     port: "{{ xray_relay.hysteria.udphop.port | replace('-', ':') }}"
     proto: udp
-  when: xray_relay.hysteria.enabled and xray_relay.hysteria.udphop is defined and xray_relay.hysteria.udphop.port is defined
+  when: xray_relay.hysteria.udphop is defined and xray_relay.hysteria.udphop.port is defined

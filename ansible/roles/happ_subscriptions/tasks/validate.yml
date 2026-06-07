@@ -31,7 +31,7 @@
       - item.subscription_hash | length > 0
       - item.subscription_uri | length > 0
       - item.vless_uri | length > 0
-      - item.hysteria_uri is defined
+      - item.hysteria_uri | length > 0
     fail_msg: "Every client_uri_entry must include name, id, subscription_hash, subscription_uri, vless_uri, and hysteria_uri."
   loop: "{{ happ_subscriptions.client_uri_entries }}"
   loop_control:
