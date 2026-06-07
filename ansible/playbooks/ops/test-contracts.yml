@@ -157,3 +157,103 @@
           - route_file_stat.stat.exists
           - route_file_stat.stat.isreg
         fail_msg: "subscriptions.app.route_file must resolve to an existing local file."
+
+    - name: Check removed local matrix Bash test
+      ansible.builtin.stat:
+        path: "{{ ansible_root }}/../tests/local-xray-matrix.test.sh"
+      register: local_matrix_bash_test_stat
+
+    - name: Assert local matrix tests are Ansible-native
+      ansible.builtin.assert:
+        that:
+          - not local_matrix_bash_test_stat.stat.exists
+        fail_msg: "Local Xray matrix contracts must be Ansible-native; remove tests/local-xray-matrix.test.sh."
+
+    - name: Check local matrix Ansible files exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ ansible_root }}/playbooks/ops/test-local-xray-matrix.yml"
+        - "{{ ansible_root }}/playbooks/ops/local-xray-matrix-row.yml"
+        - "{{ ansible_root }}/templates/local-xray-matrix/xray-exit.json.j2"
+        - "{{ ansible_root }}/templates/local-xray-matrix/xray-relay.json.j2"
+        - "{{ ansible_root }}/templates/local-xray-matrix/xray-client.json.j2"
+      register: local_matrix_file_stats
+
+    - name: Assert local matrix Ansible files exist
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg
+        fail_msg: "Local Xray matrix file `{{ item.item }}` must exist."
+      loop: "{{ local_matrix_file_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Load local matrix Ansible files
+      ansible.builtin.set_fact:
+        local_matrix_playbook_text: "{{ lookup('file', ansible_root + '/playbooks/ops/test-local-xray-matrix.yml') }}"
+        local_matrix_row_text: "{{ lookup('file', ansible_root + '/playbooks/ops/local-xray-matrix-row.yml') }}"
+        local_matrix_playbook_yaml: "{{ lookup('file', ansible_root + '/playbooks/ops/test-local-xray-matrix.yml') | from_yaml }}"
+        local_matrix_row_yaml: "{{ lookup('file', ansible_root + '/playbooks/ops/local-xray-matrix-row.yml') | from_yaml }}"
+        local_matrix_exit_template_text: "{{ lookup('file', ansible_root + '/templates/local-xray-matrix/xray-exit.json.j2') }}"
+        local_matrix_relay_template_text: "{{ lookup('file', ansible_root + '/templates/local-xray-matrix/xray-relay.json.j2') }}"
+        local_matrix_client_template_text: "{{ lookup('file', ansible_root + '/templates/local-xray-matrix/xray-client.json.j2') }}"
+
+    - name: Assert local matrix playbook is local-only and non-deploying
+      ansible.builtin.assert:
+        that:
+          - local_matrix_playbook_yaml[0].import_playbook == '../common/require-explicit-inventory.yml'
+          - local_matrix_playbook_yaml[1].hosts == 'localhost'
+          - local_matrix_playbook_yaml[1].connection == 'local'
+          - local_matrix_playbook_text is not search('delegate_to')
+          - local_matrix_playbook_text is not search('../deploy')
+          - local_matrix_playbook_text is not search('../../site\\.yml')
+          - local_matrix_playbook_text is not search('inventory_pro\\.ini')
+          - local_matrix_playbook_text is not search('which xray')
+        fail_msg: "Local Xray matrix playbook must stay localhost-only, non-deploying, and independent of system xray."
+
+    - name: Assert local matrix binary resolver and diagnostics contract
+      ansible.builtin.assert:
+        that:
+          - local_matrix_playbook_text is search('xray_matrix_cache_dir')
+          - local_matrix_playbook_text is search('\\.cache/xray-matrix')
+          - local_matrix_playbook_text is search('v26\\.3\\.27')
+          - local_matrix_playbook_text is search('global\\.xray\\.version')
+          - local_matrix_playbook_text is search('ansible_facts\\.system')
+          - local_matrix_playbook_text is search('ansible_facts\\.architecture')
+          - local_matrix_playbook_text is search('Xray-macos-arm64-v8a\\.zip')
+          - local_matrix_playbook_text is search('Xray-macos-64\\.zip')
+          - local_matrix_playbook_text is search('Xray-linux-64\\.zip')
+          - local_matrix_playbook_text is search('Xray-linux-arm64-v8a\\.zip')
+          - local_matrix_row_yaml | selectattr('always', 'defined') | list | length == 1
+          - local_matrix_row_text is search('failed_stage')
+          - local_matrix_row_text is search('matrix_version')
+          - local_matrix_row_text is search('Tail local matrix logs')
+        fail_msg: "Local Xray matrix must use project-cached binaries and keep failure diagnostics/cleanup."
+
+    - name: Assert local matrix templates preserve expected local contracts
+      ansible.builtin.assert:
+        that:
+          - local_matrix_exit_template_text is search('127\\.0\\.0\\.1')
+          - local_matrix_exit_template_text is search('relay-in')
+          - local_matrix_exit_template_text is search('vless')
+          - local_matrix_exit_template_text is search('reality')
+          - local_matrix_exit_template_text is search('direct')
+          - local_matrix_exit_template_text is search('finalRules')
+          - local_matrix_exit_template_text is search('allow')
+          - local_matrix_relay_template_text is search('127\\.0\\.0\\.1')
+          - local_matrix_relay_template_text is search('client-in')
+          - local_matrix_relay_template_text is search('hy2-in')
+          - local_matrix_relay_template_text is search('xhttp')
+          - local_matrix_relay_template_text is search('hysteria')
+          - local_matrix_relay_template_text is search('block')
+          - local_matrix_relay_template_text is search('bittorrent')
+          - local_matrix_relay_template_text is search('foreign-out')
+          - local_matrix_client_template_text is search('socks-vless')
+          - local_matrix_client_template_text is search('socks-hy2')
+          - local_matrix_client_template_text is search('vless-chain')
+          - local_matrix_client_template_text is search('hy2-chain')
+          - local_matrix_client_template_text is search('xhttp')
+          - local_matrix_client_template_text is search('pinnedPeerCertSha256')
+        fail_msg: "Local Xray matrix templates must preserve loopback VLESS, Hysteria, and relay-to-exit contracts."

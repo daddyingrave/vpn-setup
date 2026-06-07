@@ -26,6 +26,7 @@ white-probe/white-probe
 
 # Ansible runtime and private operator data
 ansible/*.retry
+ansible/.cache/
 ansible/tmp/
 ansible/rendered/
 ansible/local/

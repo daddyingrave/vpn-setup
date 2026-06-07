@@ -1,0 +1,137 @@
+---
+- import_playbook: ../common/require-explicit-inventory.yml
+
+- name: Test local Xray matrix without deploying
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    xray_matrix_cache_dir: "{{ ansible_root }}/.cache/xray-matrix"
+    xray_matrix_default_versions:
+      - "v26.3.27"
+      - "{{ global.xray.version }}"
+    xray_matrix_keep_work_dir_effective: "{{ xray_matrix_keep_work_dir | default(false) | bool }}"
+    xray_matrix_external_probe_enabled_effective: "{{ xray_matrix_external_probe_enabled | default(false) | bool }}"
+    xray_matrix_connect_timeout: 10
+    xray_matrix_probe_timeout: 20
+    xray_matrix_platform_archives:
+      Darwin:
+        arm64:
+          platform: "macos-arm64-v8a"
+          archive: "Xray-macos-arm64-v8a.zip"
+        x86_64:
+          platform: "macos-64"
+          archive: "Xray-macos-64.zip"
+      Linux:
+        x86_64:
+          platform: "linux-64"
+          archive: "Xray-linux-64.zip"
+        aarch64:
+          platform: "linux-arm64-v8a"
+          archive: "Xray-linux-arm64-v8a.zip"
+        arm64:
+          platform: "linux-arm64-v8a"
+          archive: "Xray-linux-arm64-v8a.zip"
+
+  pre_tasks:
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load public global variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/all/00-global.yml"
+
+    - name: Load relay variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/relay/main.yml"
+
+    - name: Load exit variables
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/group_vars/exit/main.yml"
+
+    - name: Assert local matrix has clients
+      ansible.builtin.assert:
+        that:
+          - clients is defined
+          - clients | length > 0
+        fail_msg: "At least one client is required for the local Xray matrix."
+
+    - name: Select requested matrix client
+      ansible.builtin.set_fact:
+        xray_matrix_requested_clients: "{{ clients | selectattr('name', 'equalto', xray_matrix_client_name) | list }}"
+      when: xray_matrix_client_name is defined and xray_matrix_client_name | length > 0
+
+    - name: Assert requested matrix client exists
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_requested_clients | length == 1
+        fail_msg: "No unique client named `{{ xray_matrix_client_name }}` exists in the selected clients file."
+      when: xray_matrix_client_name is defined and xray_matrix_client_name | length > 0
+
+    - name: Set matrix client
+      ansible.builtin.set_fact:
+        xray_matrix_client: >-
+          {{
+            xray_matrix_requested_clients[0]
+            if xray_matrix_client_name is defined and xray_matrix_client_name | length > 0
+            else clients[0]
+          }}
+
+    - name: Assert host platform is supported
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.system in xray_matrix_platform_archives
+          - ansible_facts.architecture in xray_matrix_platform_archives[ansible_facts.system]
+        fail_msg: >-
+          Unsupported local Xray matrix platform:
+          system={{ ansible_facts.system }}, architecture={{ ansible_facts.architecture }}.
+          Supported systems are Darwin arm64/x86_64 and Linux x86_64/aarch64/arm64.
+
+    - name: Set Xray release platform tuple
+      ansible.builtin.set_fact:
+        xray_matrix_platform: "{{ xray_matrix_platform_archives[ansible_facts.system][ansible_facts.architecture].platform }}"
+        xray_matrix_archive_name: "{{ xray_matrix_platform_archives[ansible_facts.system][ansible_facts.architecture].archive }}"
+
+    - name: Build de-duplicated matrix versions
+      ansible.builtin.set_fact:
+        xray_matrix_effective_versions: >-
+          {{
+            (
+              xray_matrix_versions
+              if xray_matrix_versions is defined
+              else xray_matrix_default_versions
+            )
+            | map('regex_replace', '^(?!(v))', 'v')
+            | unique
+            | list
+          }}
+
+    - name: Assert matrix versions are non-empty
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_effective_versions | length > 0
+          - item is match('^v[0-9]+\\.[0-9]+\\.[0-9]+$')
+        fail_msg: "Every xray_matrix_versions entry must look like v26.5.3."
+      loop: "{{ xray_matrix_effective_versions }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Ensure Xray matrix cache directory exists
+      ansible.builtin.file:
+        path: "{{ xray_matrix_cache_dir }}/{{ xray_matrix_platform }}"
+        state: directory
+        mode: "0755"
+
+  tasks:
+    - name: Resolve and run every local matrix version
+      ansible.builtin.include_tasks: local-xray-matrix-row.yml
+      loop: "{{ xray_matrix_effective_versions }}"
+      loop_control:
+        loop_var: matrix_version
+        label: "{{ matrix_version }}"

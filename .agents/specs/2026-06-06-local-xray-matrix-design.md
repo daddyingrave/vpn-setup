@@ -66,10 +66,10 @@ Add a new local-only playbook:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory.ini
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 ```
 
-The inventory still selects environment data, such as clients, secrets, relay settings, exit settings, and local private file paths. The playbook must run only on `localhost` with `connection: local` and must not delegate to inventory hosts.
+The inventory still selects environment data, such as clients, secrets, relay settings, exit settings, and local private file paths. The repository intentionally has no default inventory; operators must pass an explicit inventory. The playbook must run only on `localhost` with `connection: local` and must not delegate to inventory hosts.
 
 Optional variables:
 
@@ -193,14 +193,14 @@ Baseline local compatibility test:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory.ini
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 ```
 
 Select a specific client:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory.ini \
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini \
   -e xray_matrix_client_name=alice
 ```
 
@@ -208,7 +208,7 @@ Keep work files for manual inspection:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory.ini \
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini \
   -e xray_matrix_keep_work_dir=true
 ```
 
@@ -241,11 +241,11 @@ Implementation should include focused tests or validation checks for:
 Before marking implementation complete, run:
 
 ```bash
-bash tests/local-xray-matrix.test.sh
 cd ansible
-ansible-playbook --syntax-check playbooks/ops/test-local-xray-matrix.yml -i inventory.ini
-ansible-playbook playbooks/ops/validate.yml -i inventory.ini
-ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory.ini
+ansible-playbook playbooks/ops/test-contracts.yml -i inventory_test.ini
+ansible-playbook --syntax-check playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 ```
 
 The final local matrix run may download Xray binaries the first time. Subsequent runs should use the cache.

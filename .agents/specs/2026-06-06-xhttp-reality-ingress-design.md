@@ -180,7 +180,7 @@ The normal ops validation should continue to be the required local validation co
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/validate.yml -i inventory.ini
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
 ```
 
 Expected rendered properties:
@@ -219,7 +219,7 @@ After implementation, the expected operator flow is:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/validate.yml -i inventory.ini
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
 ```
 
 The implementation closeout must provide the exact test-environment deployment command using the operator's selected inventory file. The committed repository currently contains only example inventory filenames, so the design must not invent a private inventory name.

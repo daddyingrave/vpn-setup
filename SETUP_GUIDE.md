@@ -46,6 +46,7 @@ ansible-playbook playbooks/prepare/init-environment.yml -i inventory_test.ini
 ansible-playbook playbooks/prepare/add-client.yml -i inventory_test.ini -e client_name=alice
 ansible-playbook playbooks/bootstrap.yml -i inventory_test.ini
 ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 ansible-playbook site.yml -i inventory_test.ini
 ansible-playbook playbooks/ops/generate-client-uri.yml -i inventory_test.ini
 ansible-playbook playbooks/ops/test-connection.yml -i inventory_test.ini -e test_client_name=alice
@@ -107,8 +108,11 @@ test -n "$uuid7_python"
 echo "uuid7 ok: $uuid7_python"
 ```
 
-The prepare and validation playbooks use the local `xray` binary to generate
-Reality and ML-DSA key material and to validate rendered Xray configs. The
+The prepare and standard validation playbooks use the local `xray` binary to
+generate Reality and ML-DSA key material and to validate rendered Xray configs.
+The local Xray matrix playbook does not use the system `xray`; it detects the
+operator host OS and architecture, downloads the requested Xray release archives
+into `ansible/.cache/xray-matrix`, and runs those project-local binaries. The
 prepare playbooks use `openssl` for salts, short IDs, Hysteria auth values, and
 local TLS certificates. The UUID generator needs Python with `uuid.uuid7`
 available as either `python3` or `python3.14`.
@@ -203,6 +207,9 @@ ansible-playbook playbooks/bootstrap.yml -i inventory_test.ini
 
 # Validate private data, rendered configs, and cross-node contracts locally.
 ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
+
+# Test local Xray client, relay, and exit handshakes before deployment.
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 
 # Deploy infrastructure, relay, exit, subscriptions, and service verification.
 ansible-playbook site.yml -i inventory_test.ini
@@ -349,6 +356,35 @@ cd ansible
 ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
 ```
 
+Run the deterministic local Xray matrix before deployment when changing Xray
+versions, relay/exit templates, client URI behavior, Reality settings, or
+Hysteria settings:
+
+```bash
+cd ansible
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
+```
+
+The first run downloads the Happ compatibility anchor version `v26.3.27` and
+the configured `global.xray.version` into `ansible/.cache/xray-matrix` for the
+detected local platform. Later runs reuse verified cached binaries. The playbook
+does not SSH to inventory hosts, does not restart services, and does not deploy
+anything.
+
+To select a specific client:
+
+```bash
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini \
+  -e xray_matrix_client_name=alice
+```
+
+To keep rendered configs and logs for inspection:
+
+```bash
+ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini \
+  -e xray_matrix_keep_work_dir=true
+```
+
 If you intentionally maintain a local rendered golden baseline, enable the
 optional exact-diff check with:
 
@@ -409,5 +445,6 @@ git submodule update --init --recursive
 - Prepare created local secrets, clients, subscription salt, and Hysteria TLS artifacts.
 - At least one client was added.
 - Relay and exit public target settings are reviewed.
-- `ansible-playbook playbooks/ops/validate.yml -i <inventory>` succeeds.
+- `ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini` succeeds for test.
+- `ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini` succeeds before deployment-sensitive Xray changes.
 - `./scripts/check-publication-ready.sh` passes before publication.

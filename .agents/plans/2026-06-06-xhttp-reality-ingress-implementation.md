@@ -27,7 +27,7 @@ Run the focused contract test and confirm it fails against the current TCP/Visio
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/test-contracts.yml -i inventory.ini
+ansible-playbook playbooks/ops/test-contracts.yml -i inventory_test.ini
 ```
 
 Expected failure before implementation: at least one generated VLESS URI does not contain `type=xhttp`, does not contain the encoded XHTTP path, or still contains `flow=`.
@@ -144,15 +144,15 @@ Mirror the same source-data assertions for `relay.xray.inbound.vless`.
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/check-data.yml -i inventory.ini
-ansible-playbook playbooks/ops/test-contracts.yml -i inventory.ini
+ansible-playbook playbooks/ops/check-data.yml -i inventory_test.ini
+ansible-playbook playbooks/ops/test-contracts.yml -i inventory_test.ini
 ```
 
 - [x] Run the full local validation entrypoint:
 
 ```bash
 cd ansible
-ansible-playbook playbooks/ops/validate.yml -i inventory.ini
+ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
 ```
 
 Expected result: all Ansible checks pass, rendered JSON is valid, local Xray semantic validation passes, and Nginx validation is either passed or explicitly skipped if `nginx` is unavailable.

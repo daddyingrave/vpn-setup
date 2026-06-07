@@ -1,0 +1,540 @@
+---
+- name: Initialize matrix row state
+  ansible.builtin.set_fact:
+    failed_stage: "initialize"
+    xray_matrix_started_pids: []
+    xray_matrix_row_cache_dir: "{{ xray_matrix_cache_dir }}/{{ xray_matrix_platform }}/{{ matrix_version }}"
+    xray_matrix_archive_path: "{{ xray_matrix_cache_dir }}/{{ xray_matrix_platform }}/{{ matrix_version }}/{{ xray_matrix_archive_name }}"
+    xray_matrix_binary_path: "{{ xray_matrix_cache_dir }}/{{ xray_matrix_platform }}/{{ matrix_version }}/xray"
+    xray_matrix_release_url: "https://github.com/XTLS/Xray-core/releases/download/{{ matrix_version }}/{{ xray_matrix_archive_name }}"
+
+- name: Ensure row cache directory exists
+  ansible.builtin.file:
+    path: "{{ xray_matrix_row_cache_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Set failed stage to download
+  ansible.builtin.set_fact:
+    failed_stage: "download"
+
+- name: Check cached Xray binary
+  ansible.builtin.stat:
+    path: "{{ xray_matrix_binary_path }}"
+  register: xray_matrix_binary_stat
+
+- name: Download Xray release archive into project cache
+  ansible.builtin.get_url:
+    url: "{{ xray_matrix_release_url }}"
+    dest: "{{ xray_matrix_archive_path }}"
+    mode: "0644"
+    force: false
+  register: xray_matrix_download
+  when: not xray_matrix_binary_stat.stat.exists
+
+- name: Extract Xray release archive into project cache
+  ansible.builtin.unarchive:
+    src: "{{ xray_matrix_archive_path }}"
+    dest: "{{ xray_matrix_row_cache_dir }}"
+    remote_src: false
+    creates: "{{ xray_matrix_binary_path }}"
+  when: not xray_matrix_binary_stat.stat.exists
+
+- name: Ensure cached Xray binary is executable
+  ansible.builtin.file:
+    path: "{{ xray_matrix_binary_path }}"
+    mode: "0755"
+
+- name: Verify cached Xray binary version
+  ansible.builtin.command:
+    argv:
+      - "{{ xray_matrix_binary_path }}"
+      - version
+  register: xray_matrix_binary_version
+  changed_when: false
+
+- name: Assert cached Xray binary reports requested version
+  ansible.builtin.assert:
+    that:
+      - xray_matrix_binary_version.rc == 0
+      - xray_matrix_binary_version.stdout is search(matrix_version | regex_replace('^v', ''))
+    fail_msg: >-
+      Cached Xray binary verification failed for version={{ matrix_version }},
+      binary={{ xray_matrix_binary_path }},
+      output={{ xray_matrix_binary_version.stdout | default('') | trim }},
+      error={{ xray_matrix_binary_version.stderr | default('') | trim }}.
+
+- name: Create matrix work directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: "xray-matrix-{{ matrix_version }}-"
+  register: xray_matrix_tempdir
+  when: xray_matrix_work_dir is not defined or xray_matrix_work_dir | length == 0
+
+- name: Set matrix work directory
+  ansible.builtin.set_fact:
+    xray_matrix_current_work_dir: >-
+      {{
+        xray_matrix_work_dir
+        if xray_matrix_work_dir is defined and xray_matrix_work_dir | length > 0
+        else xray_matrix_tempdir.path
+      }}
+
+- name: Create row work subdirectories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ xray_matrix_current_work_dir }}"
+    - "{{ xray_matrix_current_work_dir }}/configs"
+    - "{{ xray_matrix_current_work_dir }}/logs"
+    - "{{ xray_matrix_current_work_dir }}/pids"
+    - "{{ xray_matrix_current_work_dir }}/probe"
+
+- name: Allocate local ports for matrix row
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -c
+      - |
+        import contextlib, json, socket
+        tcp_names = [
+            "exit_vless",
+            "relay_vless",
+            "relay_api",
+            "client_vless_socks",
+            "client_hysteria_socks",
+            "probe_http",
+        ]
+        sockets = []
+        ports = {}
+        try:
+            for name in tcp_names:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.bind(("127.0.0.1", 0))
+                sock.listen(1)
+                ports[name] = sock.getsockname()[1]
+                sockets.append(sock)
+            udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            udp_sock.bind(("127.0.0.1", 0))
+            ports["relay_hysteria"] = udp_sock.getsockname()[1]
+            sockets.append(udp_sock)
+            print(json.dumps(ports, sort_keys=True))
+        finally:
+            for sock in sockets:
+                with contextlib.suppress(Exception):
+                    sock.close()
+  register: xray_matrix_ports_json
+  changed_when: false
+
+- name: Set allocated local ports
+  ansible.builtin.set_fact:
+    xray_matrix_ports: "{{ xray_matrix_ports_json.stdout | from_json }}"
+
+- name: Copy Hysteria certificate into work directory
+  ansible.builtin.copy:
+    src: "{{ ansible_root }}/{{ private_secrets_file | dirname }}/hysteria_cert.pem"
+    dest: "{{ xray_matrix_current_work_dir }}/hysteria_cert.pem"
+    mode: "0600"
+
+- name: Copy Hysteria key into work directory
+  ansible.builtin.copy:
+    src: "{{ ansible_root }}/{{ private_secrets_file | dirname }}/hysteria_key.pem"
+    dest: "{{ xray_matrix_current_work_dir }}/hysteria_key.pem"
+    mode: "0600"
+
+- name: Write local probe body
+  ansible.builtin.copy:
+    dest: "{{ xray_matrix_current_work_dir }}/probe/ok.txt"
+    mode: "0644"
+    content: "xray-matrix-ok\n"
+
+- name: Build local matrix render context
+  ansible.builtin.set_fact:
+    xray_matrix_context:
+      global: "{{ global }}"
+      relay: "{{ relay }}"
+      exit: "{{ exit }}"
+      secrets: "{{ secrets }}"
+      client: "{{ xray_matrix_client }}"
+      ports: "{{ xray_matrix_ports }}"
+      paths:
+        exit_config: "{{ xray_matrix_current_work_dir }}/configs/exit.json"
+        relay_config: "{{ xray_matrix_current_work_dir }}/configs/relay.json"
+        client_config: "{{ xray_matrix_current_work_dir }}/configs/client.json"
+        hysteria_cert: "{{ xray_matrix_current_work_dir }}/hysteria_cert.pem"
+        hysteria_key: "{{ xray_matrix_current_work_dir }}/hysteria_key.pem"
+        exit_access_log: "{{ xray_matrix_current_work_dir }}/logs/exit-access.log"
+        exit_error_log: "{{ xray_matrix_current_work_dir }}/logs/exit-error.log"
+        relay_access_log: "{{ xray_matrix_current_work_dir }}/logs/relay-access.log"
+        relay_error_log: "{{ xray_matrix_current_work_dir }}/logs/relay-error.log"
+        client_access_log: "{{ xray_matrix_current_work_dir }}/logs/client-access.log"
+        client_error_log: "{{ xray_matrix_current_work_dir }}/logs/client-error.log"
+        http_log: "{{ xray_matrix_current_work_dir }}/logs/http.log"
+        exit_pid: "{{ xray_matrix_current_work_dir }}/pids/exit.pid"
+        relay_pid: "{{ xray_matrix_current_work_dir }}/pids/relay.pid"
+        client_pid: "{{ xray_matrix_current_work_dir }}/pids/client.pid"
+        http_pid: "{{ xray_matrix_current_work_dir }}/pids/http.pid"
+
+- name: Run local matrix row
+  block:
+    - name: Set failed stage to render
+      ansible.builtin.set_fact:
+        failed_stage: "render"
+
+    - name: Render local exit config
+      ansible.builtin.template:
+        src: ../../templates/local-xray-matrix/xray-exit.json.j2
+        dest: "{{ xray_matrix_context.paths.exit_config }}"
+        mode: "0600"
+
+    - name: Render local relay config
+      ansible.builtin.template:
+        src: ../../templates/local-xray-matrix/xray-relay.json.j2
+        dest: "{{ xray_matrix_context.paths.relay_config }}"
+        mode: "0600"
+
+    - name: Render local client config
+      ansible.builtin.template:
+        src: ../../templates/local-xray-matrix/xray-client.json.j2
+        dest: "{{ xray_matrix_context.paths.client_config }}"
+        mode: "0600"
+
+    - name: Parse local exit config
+      ansible.builtin.set_fact:
+        xray_matrix_rendered_exit: "{{ lookup('file', xray_matrix_context.paths.exit_config) | from_json }}"
+
+    - name: Parse local relay config
+      ansible.builtin.set_fact:
+        xray_matrix_rendered_relay: "{{ lookup('file', xray_matrix_context.paths.relay_config) | from_json }}"
+
+    - name: Parse local client config
+      ansible.builtin.set_fact:
+        xray_matrix_rendered_client: "{{ lookup('file', xray_matrix_context.paths.client_config) | from_json }}"
+
+    - name: Assert local rendered configs use loopback listeners
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_rendered_exit.inbounds | map(attribute='listen') | unique | list == ['127.0.0.1']
+          - xray_matrix_rendered_relay.inbounds | map(attribute='listen') | unique | list == ['127.0.0.1']
+          - xray_matrix_rendered_client.inbounds | map(attribute='listen') | unique | list == ['127.0.0.1']
+        fail_msg: "Local matrix configs must listen only on 127.0.0.1."
+
+    - name: Assert local relay keeps BitTorrent block before forwarding
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_rendered_relay.outbounds | selectattr('tag', 'equalto', 'block') | selectattr('protocol', 'equalto', 'blackhole') | list | length == 1
+          - xray_matrix_rendered_relay.routing.rules[0].outboundTag == 'block'
+          - "'bittorrent' in xray_matrix_rendered_relay.routing.rules[0].protocol"
+          - xray_matrix_rendered_relay.routing.rules[1].outboundTag == 'foreign-out'
+        fail_msg: "Local relay matrix config must preserve production BitTorrent blocking order."
+
+    - name: Assert local exit allows only the loopback probe through freedom private-IP protection
+      ansible.builtin.assert:
+        that:
+          - (xray_matrix_rendered_exit.outbounds | selectattr('tag', 'equalto', 'direct') | list | first).settings.finalRules[0].action == 'allow'
+          - (xray_matrix_rendered_exit.outbounds | selectattr('tag', 'equalto', 'direct') | list | first).settings.finalRules[0].network == 'tcp'
+          - "'127.0.0.1' in (xray_matrix_rendered_exit.outbounds | selectattr('tag', 'equalto', 'direct') | list | first).settings.finalRules[0].ip"
+          - (xray_matrix_rendered_exit.outbounds | selectattr('tag', 'equalto', 'direct') | list | first).settings.finalRules[0].port == (xray_matrix_ports.probe_http | string)
+        fail_msg: "Local exit direct outbound must allow only the dynamically allocated loopback probe target."
+
+    - name: Assert local client has both expected SOCKS listeners
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_rendered_client.inbounds | selectattr('tag', 'equalto', 'socks-vless') | list | length == 1
+          - xray_matrix_rendered_client.inbounds | selectattr('tag', 'equalto', 'socks-hy2') | list | length == 1
+          - xray_matrix_rendered_client.outbounds | selectattr('tag', 'equalto', 'vless-chain') | list | length == 1
+          - xray_matrix_rendered_client.outbounds | selectattr('tag', 'equalto', 'hy2-chain') | list | length == 1
+        fail_msg: "Local matrix client config must expose separate VLESS and Hysteria SOCKS paths."
+
+    - name: Set failed stage to config validation
+      ansible.builtin.set_fact:
+        failed_stage: "config validation"
+
+    - name: Validate local exit config
+      ansible.builtin.command:
+        argv:
+          - "{{ xray_matrix_binary_path }}"
+          - run
+          - -test
+          - -c
+          - "{{ xray_matrix_context.paths.exit_config }}"
+      changed_when: false
+
+    - name: Validate local relay config
+      ansible.builtin.command:
+        argv:
+          - "{{ xray_matrix_binary_path }}"
+          - run
+          - -test
+          - -c
+          - "{{ xray_matrix_context.paths.relay_config }}"
+      changed_when: false
+
+    - name: Validate local client config
+      ansible.builtin.command:
+        argv:
+          - "{{ xray_matrix_binary_path }}"
+          - run
+          - -test
+          - -c
+          - "{{ xray_matrix_context.paths.client_config }}"
+      changed_when: false
+
+    - name: Set failed stage to start probe server
+      ansible.builtin.set_fact:
+        failed_stage: "start probe server"
+
+    - name: Start local HTTP probe server
+      ansible.builtin.shell: >-
+        nohup "{{ ansible_playbook_python }}" -m http.server {{ xray_matrix_ports.probe_http }}
+        --bind 127.0.0.1
+        --directory "{{ xray_matrix_current_work_dir }}/probe"
+        > "{{ xray_matrix_context.paths.http_log }}" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.http_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remember local HTTP probe server pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.http_pid] }}"
+
+    - name: Wait for local HTTP probe server listener
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: "{{ xray_matrix_ports.probe_http }}"
+        state: started
+        timeout: 10
+
+    - name: Set failed stage to start exit
+      ansible.builtin.set_fact:
+        failed_stage: "start exit"
+
+    - name: Start local exit Xray
+      ansible.builtin.shell: >-
+        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.exit_config }}"
+        > "{{ xray_matrix_current_work_dir }}/logs/exit-stdout.log" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.exit_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remember local exit pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.exit_pid] }}"
+
+    - name: Wait for local exit listener
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: "{{ xray_matrix_ports.exit_vless }}"
+        state: started
+        timeout: 10
+
+    - name: Set failed stage to start relay
+      ansible.builtin.set_fact:
+        failed_stage: "start relay"
+
+    - name: Start local relay Xray
+      ansible.builtin.shell: >-
+        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.relay_config }}"
+        > "{{ xray_matrix_current_work_dir }}/logs/relay-stdout.log" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.relay_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remember local relay pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.relay_pid] }}"
+
+    - name: Wait for local relay VLESS listener
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: "{{ xray_matrix_ports.relay_vless }}"
+        state: started
+        timeout: 10
+
+    - name: Wait briefly for local relay UDP Hysteria listener
+      ansible.builtin.pause:
+        seconds: 2
+
+    - name: Assert local relay UDP Hysteria port is bound
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - |
+            import errno, socket, sys
+            port = int(sys.argv[1])
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.bind(("127.0.0.1", port))
+            except OSError as exc:
+                raise SystemExit(0 if exc.errno == errno.EADDRINUSE else 1)
+            finally:
+                sock.close()
+            raise SystemExit(1)
+          - "{{ xray_matrix_ports.relay_hysteria | string }}"
+      changed_when: false
+
+    - name: Set failed stage to start client
+      ansible.builtin.set_fact:
+        failed_stage: "start client"
+
+    - name: Start local client Xray
+      ansible.builtin.shell: >-
+        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.client_config }}"
+        > "{{ xray_matrix_current_work_dir }}/logs/client-stdout.log" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.client_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remember local client pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.client_pid] }}"
+
+    - name: Wait for local VLESS SOCKS listener
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: "{{ xray_matrix_ports.client_vless_socks }}"
+        state: started
+        timeout: 10
+
+    - name: Wait for local Hysteria SOCKS listener
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: "{{ xray_matrix_ports.client_hysteria_socks }}"
+        state: started
+        timeout: 10
+
+    - name: Set failed stage to VLESS probe
+      ansible.builtin.set_fact:
+        failed_stage: "VLESS probe"
+
+    - name: Probe local HTTP endpoint through VLESS chain
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ xray_matrix_ports.client_vless_socks }}"
+          - --connect-timeout
+          - "{{ xray_matrix_connect_timeout | string }}"
+          - --max-time
+          - "{{ xray_matrix_probe_timeout | string }}"
+          - "http://127.0.0.1:{{ xray_matrix_ports.probe_http }}/ok.txt"
+      register: xray_matrix_vless_probe
+      changed_when: false
+
+    - name: Assert VLESS probe body
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_vless_probe.stdout == "xray-matrix-ok"
+        fail_msg: >-
+          VLESS probe failed for version={{ matrix_version }},
+          stdout={{ xray_matrix_vless_probe.stdout | trim }},
+          stderr={{ xray_matrix_vless_probe.stderr | default('') | trim }}.
+
+    - name: Set failed stage to Hysteria probe
+      ansible.builtin.set_fact:
+        failed_stage: "Hysteria probe"
+
+    - name: Probe local HTTP endpoint through Hysteria chain
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ xray_matrix_ports.client_hysteria_socks }}"
+          - --connect-timeout
+          - "{{ xray_matrix_connect_timeout | string }}"
+          - --max-time
+          - "{{ xray_matrix_probe_timeout | string }}"
+          - "http://127.0.0.1:{{ xray_matrix_ports.probe_http }}/ok.txt"
+      register: xray_matrix_hysteria_probe
+      changed_when: false
+
+    - name: Assert Hysteria probe body
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_hysteria_probe.stdout == "xray-matrix-ok"
+        fail_msg: >-
+          Hysteria probe failed for version={{ matrix_version }},
+          stdout={{ xray_matrix_hysteria_probe.stdout | trim }},
+          stderr={{ xray_matrix_hysteria_probe.stderr | default('') | trim }}.
+
+    - name: Report successful local matrix row
+      ansible.builtin.debug:
+        msg:
+          version: "{{ matrix_version }}"
+          binary: "{{ xray_matrix_binary_path }}"
+          platform: "{{ xray_matrix_platform }}"
+          client: "{{ xray_matrix_client.name | default(xray_matrix_client.id) }}"
+          vless_probe: "{{ xray_matrix_vless_probe.stdout }}"
+          hysteria_probe: "{{ xray_matrix_hysteria_probe.stdout }}"
+
+  rescue:
+    - name: Tail local matrix logs
+      ansible.builtin.shell: |
+        set +e
+        for file in "{{ xray_matrix_current_work_dir }}"/logs/*.log; do
+          test -f "$file" || continue
+          printf '\n===== %s =====\n' "$file"
+          tail -n 80 "$file"
+        done
+      args:
+        executable: /bin/bash
+      register: xray_matrix_log_tail
+      changed_when: false
+      failed_when: false
+
+    - name: Report local matrix failure diagnostics
+      ansible.builtin.fail:
+        msg:
+          matrix_version: "{{ matrix_version }}"
+          failed_stage: "{{ failed_stage }}"
+          platform: "{{ xray_matrix_platform }}"
+          binary: "{{ xray_matrix_binary_path }}"
+          binary_version: "{{ xray_matrix_binary_version.stdout | default('') | trim }}"
+          work_dir: "{{ xray_matrix_current_work_dir }}"
+          configs:
+            exit: "{{ xray_matrix_context.paths.exit_config | default('') }}"
+            relay: "{{ xray_matrix_context.paths.relay_config | default('') }}"
+            client: "{{ xray_matrix_context.paths.client_config | default('') }}"
+          logs: "{{ xray_matrix_log_tail.stdout | default('(no logs)') }}"
+
+  always:
+    - name: Stop local matrix processes
+      ansible.builtin.shell: |
+        set +e
+        for pid_file in {{ xray_matrix_started_pids | map('quote') | join(' ') }}; do
+          test -f "$pid_file" || continue
+          pid="$(cat "$pid_file")"
+          kill "$pid" 2>/dev/null || true
+          for _ in 1 2 3 4 5; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          kill -9 "$pid" 2>/dev/null || true
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+      failed_when: false
+      when: xray_matrix_started_pids | length > 0
+
+    - name: Remove local matrix work directory
+      ansible.builtin.file:
+        path: "{{ xray_matrix_current_work_dir }}"
+        state: absent
+      when:
+        - not xray_matrix_keep_work_dir_effective
+        - xray_matrix_current_work_dir is defined
+        - xray_matrix_current_work_dir | length > 0

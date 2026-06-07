@@ -1,0 +1,77 @@
+{% set ctx = xray_matrix_context -%}
+{% set gx = ctx.global.xray -%}
+{% set inb = ctx.exit.xray.inbound.relay_link -%}
+{% set sx = ctx.secrets -%}
+{
+  "log": {
+    "access": "{{ ctx.paths.exit_access_log }}",
+    "error": "{{ ctx.paths.exit_error_log }}",
+    "loglevel": "{{ gx.log.level }}",
+    "dnsLog": false,
+    "maskAddress": "{{ gx.log.mask_address }}"
+  },
+  "inbounds": [
+    {
+      "tag": "relay-in",
+      "listen": "127.0.0.1",
+      "port": {{ ctx.ports.exit_vless }},
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "{{ sx.links.relay_to_exit.id }}",
+            "email": "relay-link",
+            "flow": "{{ inb.flow }}"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "target": "{{ inb.reality.target }}",
+          "serverNames": {{ inb.reality.server_names | to_json }},
+          "privateKey": "{{ sx.exit.xray.reality.private_key }}",
+          "shortIds": {{ sx.exit.xray.reality.short_ids | to_json }}{% if inb.mldsa65.enabled %},
+          "mldsa65Seed": "{{ sx.exit.xray.mldsa65.seed }}"
+{% endif %}
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": ["http", "tls", "quic"]
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [
+          {
+            "action": "allow",
+            "network": "tcp",
+            "ip": ["127.0.0.1"],
+            "port": "{{ ctx.ports.probe_http }}"
+          }
+        ]
+      }
+    },
+    {
+      "tag": "block",
+      "protocol": "blackhole"
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["relay-in"],
+        "outboundTag": "direct"
+      }
+    ]
+  }
+}

@@ -1,0 +1,109 @@
+{% set ctx = xray_matrix_context -%}
+{% set gx = ctx.global.xray -%}
+{% set vx = ctx.relay.xray.inbound.vless -%}
+{% set hy = ctx.relay.hysteria -%}
+{% set sx = ctx.secrets -%}
+{
+  "log": {
+    "access": "{{ ctx.paths.client_access_log }}",
+    "error": "{{ ctx.paths.client_error_log }}",
+    "loglevel": "{{ gx.log.level }}",
+    "dnsLog": false,
+    "maskAddress": "{{ gx.log.mask_address }}"
+  },
+  "inbounds": [
+    {
+      "tag": "socks-vless",
+      "listen": "127.0.0.1",
+      "port": {{ ctx.ports.client_vless_socks }},
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    },
+    {
+      "tag": "socks-hy2",
+      "listen": "127.0.0.1",
+      "port": {{ ctx.ports.client_hysteria_socks }},
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "vless-chain",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "127.0.0.1",
+            "port": {{ ctx.ports.relay_vless }},
+            "users": [
+              {
+                "id": "{{ ctx.client.id }}",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "{{ vx.xhttp.path }}",
+          "mode": "{{ vx.xhttp.mode }}"
+        },
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "{{ vx.reality.primary_server_name }}",
+          "fingerprint": "chrome",
+          "password": "{{ sx.relay.xray.reality.public_key }}",
+          "shortId": "{{ sx.relay.xray.reality.short_ids[0] }}"{% if vx.mldsa65.enabled %},
+          "mldsa65Verify": "{{ sx.relay.xray.mldsa65.verify }}"
+{% endif %}
+        }
+      }
+    },
+    {
+      "tag": "hy2-chain",
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "address": "127.0.0.1",
+        "port": {{ ctx.ports.relay_hysteria }}
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "pinnedPeerCertSha256": "{{ sx.relay.hysteria.cert_hash }}",
+          "serverName": "{{ hy.sni }}",
+          "alpn": ["h3"]
+        },
+        "hysteriaSettings": {
+          "version": 2,
+          "auth": "{{ ctx.client.hy2_auth }}"
+        }
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["socks-vless"],
+        "outboundTag": "vless-chain"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["socks-hy2"],
+        "outboundTag": "hy2-chain"
+      }
+    ]
+  }
+}
