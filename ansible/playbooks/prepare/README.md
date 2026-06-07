@@ -7,6 +7,7 @@ artifacts before deployment.
 
 Inventories choose the private file paths for each environment:
 
+- `subscription_tier`
 - `private_secrets_file`
 - `private_clients_file`
 - `private_subscription_file`
@@ -14,6 +15,10 @@ Inventories choose the private file paths for each environment:
 These files live under `ansible/local/<environment>/` and are ignored by Git.
 Use `inventory*.example.ini` as templates and keep edited real inventories in
 ignored `inventory*.ini` files.
+
+Use `subscription_tier=test` for the test inventory and `subscription_tier=pro`
+for the production inventory. Happ subscription names append this tier to the
+base profile title.
 
 Common inventory-selected paths are:
 

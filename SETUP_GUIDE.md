@@ -31,6 +31,7 @@ cp ansible/inventory_test.example.ini ansible/inventory_test.ini
 # - relay-node ansible_host
 # - exit-node ansible_host
 # - subscriptions-node ansible_host and subscription_domain
+# - subscription_tier, usually "test" for test and "pro" for production
 # - ansible_user
 # - SSH key paths if not using keys/vpn
 
@@ -183,7 +184,8 @@ Subscription origins can run in two HTTPS-only modes:
 cd ansible
 cp inventory_test.example.ini inventory_test.ini
 # Edit inventory_test.ini for relay, exit, subscriptions, operator user,
-# SSH key paths, private local file paths, and subscription domain.
+# SSH key paths, private local file paths, subscription domain, and
+# subscription_tier.
 
 # Create local private artifacts selected by inventory_test.ini:
 # - local/test/clients.yml
@@ -216,7 +218,10 @@ So secrets creation is covered by the standard workflow. These prepare playbooks
 create missing local artifacts and preserve existing operator data.
 
 Use `inventory.example.ini` as the production template and keep the edited copy
-in `inventory_pro.ini`.
+in `inventory_pro.ini`. The test inventory should keep `subscription_tier=test`;
+the production inventory should set `subscription_tier=pro`. The rendered Happ
+profile title is `subscriptions.app.profile_title` plus the inventory tier, for
+example `Profile (test)` or `Profile (pro)`.
 
 This repository intentionally does not configure a default Ansible inventory.
 Always pass `-i inventory_pro.ini` for production or `-i inventory_test.ini` for

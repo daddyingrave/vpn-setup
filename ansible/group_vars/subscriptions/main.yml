@@ -39,7 +39,8 @@ subscriptions:
   app:
     # Happ standard subscription auto-update interval, in hours.
     profile_update_interval_hours: 1
-    # Happ profile title shown in the client. Keep at 25 characters or fewer.
-    profile_title: "Definitely Not a VPN"
+    # Base Happ profile title. The rendered title appends the inventory tier,
+    # for example: "Profile (test)".
+    profile_title: "Profile"
     # Routing rules file embedded into generated subscription payloads.
     route_file: "happ-russia.json"

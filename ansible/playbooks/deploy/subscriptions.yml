@@ -21,6 +21,16 @@
       ansible.builtin.include_vars:
         file: "{{ ansible_root }}/{{ private_subscription_file }}"
 
+    - name: Assert subscription tier is defined by inventory
+      ansible.builtin.assert:
+        that:
+          - subscription_tier is defined
+          - subscription_tier | length > 0
+          - (subscriptions.app.profile_title ~ ' (' ~ subscription_tier ~ ')') | length <= 25
+        fail_msg: >-
+          Inventory `[all:vars]` must define subscription_tier, and the final
+          Happ profile title must be 25 characters or fewer.
+
     - name: Assert single relay host exists
       ansible.builtin.assert:
         that:
@@ -46,7 +56,7 @@
           cloudflare: "{{ subscriptions.cloudflare }}"
           client_uri_entries: "{{ client_uri_entries }}"
           profile_update_interval_hours: "{{ subscriptions.app.profile_update_interval_hours | int }}"
-          profile_title: "{{ subscriptions.app.profile_title }}"
+          profile_title: "{{ subscriptions.app.profile_title }} ({{ subscription_tier }})"
           routing_b64: "{{ happ_routing_b64 }}"
           local_render_dir: "{{ ansible_root }}/rendered/happ_subs"
           web_root: "/var/www/happ"

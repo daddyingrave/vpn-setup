@@ -19,6 +19,8 @@
     - name: Assert inventory defines private file paths
       assert:
         that:
+          - subscription_tier is defined
+          - subscription_tier | length > 0
           - private_secrets_file is defined
           - private_secrets_file | length > 0
           - private_clients_file is defined
@@ -26,8 +28,8 @@
           - private_subscription_file is defined
           - private_subscription_file | length > 0
         fail_msg: >-
-          Inventory must define `private_secrets_file`, `private_clients_file`,
-          and `private_subscription_file` in `[all:vars]`.
+          Inventory must define `subscription_tier`, `private_secrets_file`,
+          `private_clients_file`, and `private_subscription_file` in `[all:vars]`.
 
     - name: Check configured private files
       stat:
@@ -149,6 +151,7 @@
           - subscriptions.app.profile_update_interval_hours | int >= 1
           - subscriptions.app.profile_title | length > 0
           - subscriptions.app.profile_title | length <= 25
+          - (subscriptions.app.profile_title ~ ' (' ~ subscription_tier ~ ')') | length <= 25
           - subscriptions.app.route_file | length > 0
         fail_msg: "subscriptions.* source data is incomplete."
 

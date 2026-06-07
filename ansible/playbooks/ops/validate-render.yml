@@ -43,9 +43,12 @@
           - hostvars['exit-node'].ansible_host is defined
           - hostvars['subscriptions-node'].ansible_host is defined
           - hostvars['subscriptions-node'].subscription_domain is defined
+          - subscription_tier is defined
+          - subscription_tier | length > 0
         fail_msg: >-
           Inventory must define relay-node, exit-node, and subscriptions-node
-          with ansible_host, and subscriptions-node must define subscription_domain.
+          with ansible_host, subscriptions-node must define subscription_domain,
+          and `[all:vars]` must define subscription_tier.
 
     - name: Load private clients
       ansible.builtin.include_vars:
@@ -159,7 +162,7 @@
           cloudflare: "{{ subscriptions.cloudflare }}"
           client_uri_entries: "{{ client_uri_entries }}"
           profile_update_interval_hours: "{{ subscriptions.app.profile_update_interval_hours | int }}"
-          profile_title: "{{ subscriptions.app.profile_title }}"
+          profile_title: "{{ subscriptions.app.profile_title }} ({{ subscription_tier }})"
           routing_b64: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/files/' + subscriptions.app.route_file) | b64encode }}"
           local_render_dir: "{{ rendered_happ_dir }}"
           web_root: "/var/www/happ"
@@ -212,8 +215,9 @@
     - name: Assert Happ subscription payloads include profile metadata
       ansible.builtin.assert:
         that:
+          - happ_subscriptions.profile_title == subscriptions.app.profile_title ~ ' (' ~ subscription_tier ~ ')'
           - "happ_payload is search('(?m)^#profile-update-interval: ' ~ (happ_subscriptions.profile_update_interval_hours | string) ~ '$')"
-          - "happ_payload is search('(?m)^#profile-title: ' ~ happ_subscriptions.profile_title ~ '$')"
+          - "happ_payload is search('(?m)^#profile-title: ' ~ (happ_subscriptions.profile_title | regex_escape) ~ '$')"
           - "happ_payload is search('(?m)^happ://routing/onadd/')"
           - "happ_payload is search('(?m)^vless://')"
         fail_msg: "Rendered Happ subscription payload must include profile metadata, routing, and VLESS URI."

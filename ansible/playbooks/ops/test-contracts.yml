@@ -48,9 +48,12 @@
           - hostvars['exit-node'].ansible_host is defined
           - hostvars['subscriptions-node'].ansible_host is defined
           - hostvars['subscriptions-node'].subscription_domain is defined
+          - subscription_tier is defined
+          - subscription_tier | length > 0
         fail_msg: >-
           Inventory must define relay-node, exit-node, and subscriptions-node
-          with the host fields consumed by the templates and ops playbooks.
+          with the host fields consumed by the templates and ops playbooks,
+          and `[all:vars]` must define subscription_tier.
 
     - name: Build shared client URI entries
       ansible.builtin.include_tasks: ../common/build-client-uris.yml
@@ -138,6 +141,7 @@
           - subscriptions.app.profile_update_interval_hours | int >= 1
           - subscriptions.app.profile_title | length > 0
           - subscriptions.app.profile_title | length <= 25
+          - (subscriptions.app.profile_title ~ ' (' ~ subscription_tier ~ ')') | length <= 25
         fail_msg: "subscriptions.app profile metadata must be valid for Happ."
 
     - name: Check subscription routing file exists
