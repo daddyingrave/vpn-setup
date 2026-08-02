@@ -10,7 +10,7 @@ global:
     # Xray release to install on managed hosts.
     version: "v26.5.3"
     # Upstream installer entrypoint used by the install role.
-    install_url: "https://github.com/XTLS/Xray-install/raw/main/install-release.sh"
+    install_url: "https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh"
     # Directory that stores the deployed Xray config and related assets.
     config_dir: "/usr/local/etc/xray"
     # Systemd service name for Xray on managed hosts.
