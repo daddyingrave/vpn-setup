@@ -67,7 +67,7 @@
           - client_uri_entries | length == clients | length
           - item.subscription_uri is search('^https://')
           - item.vless_uri is search('^vless://')
-          - item.vless_uri is search('([?&])sni=www\\.apple\\.com([&#]|$)')
+          - item.vless_uri is search('([?&])sni=' ~ relay.xray.inbound.vless.reality.primary_server_name | regex_escape ~ '([&#]|$)')
           - item.vless_uri is search('([?&])type=xhttp([&#]|$)')
           - item.vless_uri is search('([?&])path=%2Fapi%2Fv1%2Fpush%2Fevents([&#]|$)')
           - item.vless_uri is search('([?&])mode=stream-one([&#]|$)')
