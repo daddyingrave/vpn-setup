@@ -20,12 +20,12 @@ relay:
         # Reality camouflage settings for the client-facing inbound.
         reality:
           # Real TLS target mirrored by Reality for client ingress.
-          target: "www.apple.com:443"
+          target: "www.samsung.com:443"
           # Allowed SNI values accepted by the relay inbound.
           server_names:
-            - "www.apple.com"
+            - "www.samsung.com"
           # Preferred SNI emitted in generated client configs.
-          primary_server_name: "www.apple.com"
+          primary_server_name: "www.samsung.com"
         # Post-quantum Reality toggle for the client-facing leg.
         mldsa65:
           # Enables ML-DSA-65 on the client-to-relay leg.
