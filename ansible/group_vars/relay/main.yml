@@ -51,7 +51,7 @@ relay:
     # Public UDP port exposed by the relay for Hysteria2 clients.
     port: 443
     # TLS server name presented by the Hysteria2 endpoint.
-    sni: "vk.com"
+    sni: "vk.ru"
     # Paths to the Hysteria2 TLS certificate and key on the relay host.
     tls:
       # PEM certificate path used by the Hysteria2 inbound.
