@@ -21,7 +21,7 @@
           ~ '&mode=' ~ relay.xray.inbound.vless.xhttp.mode
           ~ '#VLESS',
         'hysteria_uri': 'hysteria2://' ~ item.hy2_auth ~ '@' ~ relay_address ~ ':' ~ (relay.hysteria.port | string)
-          ~ '?pinSHA256=' ~ secrets.relay.hysteria.cert_hash ~ '&sni=' ~ relay.hysteria.sni
+          ~ '?pinSHA256=' ~ secrets.relay.hysteria.cert_hash ~ '&sni=' ~ relay.hysteria.sni ~ '&insecure=1'
           ~ '#Hysteria2'
       }] }}
   loop: "{{ clients }}"
