@@ -34,31 +34,40 @@
   become: true
   when: ssh_hardening.login_user != 'root'
 
-- name: Disable password authentication
-  lineinfile:
+- name: Ensure sshd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Ensure sshd loads drop-in configs before main directives
+  ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
-    regexp: "^#?PasswordAuthentication"
-    line: "PasswordAuthentication no"
+    insertbefore: BOF
+    regexp: '^Include\s+/etc/ssh/sshd_config\.d/\*\.conf'
+    line: 'Include /etc/ssh/sshd_config.d/*.conf'
+  become: true
   notify: restart sshd
 
-- name: Disable challenge-response authentication
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?ChallengeResponseAuthentication"
-    line: "ChallengeResponseAuthentication no"
+- name: Deploy SSH hardening drop-in configuration
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-vpn-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (ssh_hardening role)
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      PermitRootLogin prohibit-password
+  become: true
   notify: restart sshd
 
-
-- name: Ensure PubkeyAuthentication is enabled
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?PubkeyAuthentication"
-    line: "PubkeyAuthentication yes"
-  notify: restart sshd
-
-- name: Disable root login with password (permit key only)
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: "^#?PermitRootLogin"
-    line: "PermitRootLogin prohibit-password"
-  notify: restart sshd
+- name: Validate merged sshd configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  become: true

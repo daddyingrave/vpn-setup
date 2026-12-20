@@ -20,10 +20,6 @@ keys-copy/
 # External research checkouts not required by the product workflow
 RealiTLScanner/
 
-# White-probe local runtime artifacts
-white-probe/.env
-white-probe/white-probe
-
 # Ansible runtime and private operator data
 ansible/*.retry
 ansible/.cache/

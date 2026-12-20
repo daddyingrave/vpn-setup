@@ -102,12 +102,34 @@
           - global.xray.log.error is defined
           - global.xray.log.level | length > 0
           - global.xray.log.mask_address | length > 0
+          - global.metrics is mapping
+          - global.metrics.monitor_email | length > 0
+          - global.metrics.node_exporter.version | length > 0
+          - global.metrics.node_exporter.listen | length > 0
+          - global.metrics.node_exporter.port is number
+          - global.metrics.node_exporter.sha256.amd64 | length == 64
+          - global.metrics.node_exporter.sha256.arm64 | length == 64
+          - global.metrics.xray_exporter.version | length > 0
+          - global.metrics.xray_exporter.listen | length > 0
+          - global.metrics.xray_exporter.port is number
+          - global.metrics.xray_exporter.metrics_path is search('^/')
+          - global.metrics.xray_exporter.sha256.amd64 | length == 64
+          - global.metrics.xray_exporter.sha256.arm64 | length == 64
         fail_msg: "global.* source data is incomplete."
 
     - name: Assert relay source data shape
       ansible.builtin.assert:
         that:
           - relay is mapping
+          - relay.xray.metrics.tag | length > 0
+          - relay.xray.metrics.listen | length > 0
+          - relay.xray.metrics.port is number
+          - relay.xray.burst_observatory.destination is search('^https?://')
+          - relay.xray.burst_observatory.http_method in ['GET', 'HEAD']
+          - relay.xray.burst_observatory.interval | length > 0
+          - relay.xray.burst_observatory.timeout | length > 0
+          - relay.xray.burst_observatory.sampling is number
+          - relay.xray.burst_observatory.sampling >= 1
           - relay.xray.inbound.vless.port is number
           - relay.xray.inbound.vless.flow is defined
           - relay.xray.inbound.vless.flow | length == 0
@@ -119,21 +141,40 @@
           - relay.xray.inbound.vless.reality.server_names | length > 0
           - relay.xray.inbound.vless.reality.primary_server_name in relay.xray.inbound.vless.reality.server_names
           - relay.xray.inbound.vless.mldsa65.enabled is boolean
-          - relay.xray.outbound.exit_link.flow | length > 0
-          - relay.xray.outbound.exit_link.fragment.enabled is boolean
+          - relay.xray.outbound.exit_link.flow is defined
+          - relay.xray.outbound.exit_link.flow | length == 0
+          - relay.xray.outbound.exit_link.fragment is not defined
+          - relay.xray.outbound.exit_link.xhttp.mode in ['packet-up', 'stream-up', 'stream-one', 'auto']
+          - relay.xray.outbound.exit_link.xhttp.xmux is mapping
+          - (relay.xray.outbound.exit_link.xhttp.xmux.max_connections is defined) != (relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency is defined)
+          - >-
+            (relay.xray.outbound.exit_link.xhttp.xmux.max_connections is defined and
+             ((relay.xray.outbound.exit_link.xhttp.xmux.max_connections is number and relay.xray.outbound.exit_link.xhttp.xmux.max_connections > 0) or
+              (relay.xray.outbound.exit_link.xhttp.xmux.max_connections is string and relay.xray.outbound.exit_link.xhttp.xmux.max_connections is match('^[1-9][0-9]*(-[1-9][0-9]*)?$'))))
+            or
+            (relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency is defined and
+             ((relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency is number and relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency > 0) or
+              (relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency is string and relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency is match('^[1-9][0-9]*(-[1-9][0-9]*)?$'))))
+          - relay.xray.outbound.exit_link.xhttp.xmux.h_max_request_times is defined
+          - relay.xray.outbound.exit_link.xhttp.xmux.h_max_reusable_secs is defined
+          - relay.xray.outbound.exit_link.xhttp.xmux.h_keep_alive_period is number
           - relay.hysteria.port is number
           - relay.hysteria.sni | length > 0
           - relay.hysteria.tls.cert | length > 0
           - relay.hysteria.tls.key | length > 0
-          - relay.monitor.enabled is boolean
         fail_msg: "relay.* source data is incomplete."
 
     - name: Assert exit source data shape
       ansible.builtin.assert:
         that:
           - exit is mapping
+          - exit.xray.api.listen | length > 0
           - exit.xray.inbound.relay_link.port is number
-          - exit.xray.inbound.relay_link.flow | length > 0
+          - exit.xray.inbound.relay_link.flow is defined
+          - exit.xray.inbound.relay_link.flow | length == 0
+          - exit.xray.inbound.relay_link.xhttp.path | length > 1
+          - exit.xray.inbound.relay_link.xhttp.path is search('^/')
+          - exit.xray.inbound.relay_link.xhttp.mode in ['packet-up', 'stream-up', 'stream-one', 'auto']
           - exit.xray.inbound.relay_link.reality.target | length > 0
           - exit.xray.inbound.relay_link.reality.server_names | length > 0
           - exit.xray.inbound.relay_link.reality.primary_server_name in exit.xray.inbound.relay_link.reality.server_names
@@ -207,8 +248,12 @@
           - secrets.exit.xray.mldsa65.verify != 'replace-me'
           - secrets.links.relay_to_exit.id | length > 0
           - secrets.links.relay_to_exit.id != 'replace-me'
+          - secrets.links.monitor.id | length > 0
+          - secrets.links.monitor.id != 'replace-me'
+          - secrets.links.monitor.id != secrets.links.relay_to_exit.id
+          - secrets.links.monitor.id not in (clients | map(attribute='id') | list)
         fail_msg: >-
-          Private secrets must define non-placeholder relay, exit, and relay_to_exit values.
+          Private secrets must define non-placeholder relay, exit, relay_to_exit, and distinct monitor values.
 
     - name: Assert private subscription source data shape
       ansible.builtin.assert:

@@ -1,0 +1,46 @@
+---
+- import_playbook: ../common/require-explicit-inventory.yml
+
+- name: Monitoring - deploy loopback exporters on relay and exit nodes
+  hosts: relay,exit
+  become: true
+  vars:
+    prometheus_node_exporter:
+      version: "{{ global.metrics.node_exporter.version }}"
+      listen: "{{ global.metrics.node_exporter.listen }}"
+      sha256: "{{ global.metrics.node_exporter.sha256 }}"
+      xray_online_collector:
+        enabled: "{{ 'relay' in group_names }}"
+        xray_endpoint: "{{ relay.xray.api.listen if 'relay' in group_names else '' }}"
+    xray_exporter:
+      version: "{{ global.metrics.xray_exporter.version }}"
+      listen: "{{ global.metrics.xray_exporter.listen }}"
+      metrics_path: "{{ global.metrics.xray_exporter.metrics_path }}"
+      xray_endpoint: "{{ relay.xray.api.listen if 'relay' in group_names else exit.xray.api.listen }}"
+      user_traffic_metrics: "{{ 'relay' in group_names }}"
+      sha256: "{{ global.metrics.xray_exporter.sha256 }}"
+  pre_tasks:
+    - name: Check whether crontab binary exists on relay
+      ansible.builtin.stat:
+        path: /usr/bin/crontab
+      register: relay_crontab_bin
+      when: "'relay' in group_names"
+
+    - name: Remove legacy Xray Traffic Monitor cron job on relay
+      ansible.builtin.cron:
+        name: "Xray Traffic Monitor"
+        user: root
+        state: absent
+      when: "'relay' in group_names and relay_crontab_bin.stat.exists"
+
+    - name: Remove legacy xray traffic monitor script on relay
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/bin/xray-traffic-monitor
+        - /usr/local/bin/xray-traffic-monitor.sh
+      when: "'relay' in group_names"
+  roles:
+    - prometheus_node_exporter
+    - xray_exporter

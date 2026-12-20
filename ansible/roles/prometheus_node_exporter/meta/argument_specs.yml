@@ -1,0 +1,8 @@
+---
+argument_specs:
+  main:
+    short_description: Install and configure hardened loopback Prometheus node_exporter
+    options:
+      prometheus_node_exporter:
+        type: dict
+        required: true

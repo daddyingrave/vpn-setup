@@ -29,6 +29,7 @@
         ansible_port: "{{ hostvars[item].ansible_port | default(omit) }}"
         ansible_user: "{{ bootstrap_login_user_resolved }}"
         ansible_python_interpreter: "{{ hostvars[item].ansible_python_interpreter | default(omit) }}"
+        ansible_become_exe: "{{ hostvars[item].ansible_become_exe | default(omit) }}"
         ansible_ssh_private_key_file: "{{ bootstrap_login_private_key_file | default(bootstrap_root_private_key_file | default(hostvars[item].ansible_ssh_private_key_file | default(omit))) }}"
         bootstrap_become: "{{ bootstrap_become | default(bootstrap_login_user_resolved != 'root') }}"
         bootstrap_initial_login_user: "{{ bootstrap_login_user_resolved }}"
@@ -52,10 +53,11 @@
           creating operator user `{{ operator_user }}`.
 
     - name: Ensure 'sudo' is installed
-      apt:
+      ansible.builtin.apt:
         name: sudo
         state: present
         update_cache: true
+        lock_timeout: 120
 
     - name: Create operator user
       user:
@@ -79,12 +81,37 @@
         state: present
         key: "{{ lookup('file', operator_public_key_file) }}"
 
-    - name: Disable password authentication for SSH (hardening)
-      lineinfile:
+    - name: Ensure sshd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Ensure sshd loads drop-in configs before main directives
+      ansible.builtin.lineinfile:
         path: /etc/ssh/sshd_config
-        regexp: '^#?PasswordAuthentication'
-        line: 'PasswordAuthentication no'
+        insertbefore: BOF
+        regexp: '^Include\s+/etc/ssh/sshd_config\.d/\*\.conf'
+        line: 'Include /etc/ssh/sshd_config.d/*.conf'
       notify: restart ssh
+
+    - name: Disable password authentication for SSH (hardening)
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-vpn-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (bootstrap playbook)
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+      notify: restart ssh
+
+    - name: Validate merged sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
 
   handlers:
     - name: restart ssh

@@ -3,6 +3,21 @@
 relay:
   # Relay-side Xray ingress and egress settings.
   xray:
+    # Local Xray gRPC StatsService + HandlerService endpoint (loopback-only).
+    api:
+      listen: "127.0.0.1:10085"
+    # Built-in Xray expvars metrics endpoint for burstObservatory status.
+    metrics:
+      tag: "metrics-out"
+      listen: "127.0.0.1:11111"
+      port: 11111
+    # Active payload-reading exit health checks driving exit-balancer failover.
+    burst_observatory:
+      destination: "https://speed.cloudflare.com/__down?bytes=65536"
+      http_method: "GET"
+      interval: "60s"
+      timeout: "8s"
+      sampling: 3
     # Client-facing Xray inbound settings on the relay.
     inbound:
       # Primary VLESS + Reality ingress for clients.
@@ -20,45 +35,46 @@ relay:
         # Reality camouflage settings for the client-facing inbound.
         reality:
           # Real TLS target mirrored by Reality for client ingress.
-          target: "www.apple.com:443"
+          target: "www.samsung.com:443"
           # Allowed SNI values accepted by the relay inbound.
           server_names:
+            - "www.samsung.com"
             - "www.apple.com"
           # Preferred SNI emitted in generated client configs.
-          primary_server_name: "www.apple.com"
+          primary_server_name: "www.samsung.com"
         # Post-quantum Reality toggle for the client-facing leg.
         mldsa65:
           # Enables ML-DSA-65 on the client-to-relay leg.
           enabled: false
     # Relay outbound settings for the private hop to the exit node.
     outbound:
-      # VLESS + Reality settings for the relay-to-exit connection.
+      # VLESS + XHTTP + Reality settings for the relay-to-exit connection.
       exit_link:
-        # VLESS flow used on the relay-to-exit leg.
-        flow: "xtls-rprx-vision"
-        # Optional TLS ClientHello fragmentation before dialing the exit.
-        fragment:
-          # Master toggle for relay-to-exit fragmentation.
-          enabled: false
-          # Packet classes subject to fragmentation.
-          packets: "tlshello"
-          # Fragment size range in bytes.
-          length: "100-200"
-          # Inter-fragment delay range in milliseconds.
-          interval: "10-20"
+        # Relay-to-exit XHTTP does not use a VLESS flow.
+        flow: ""
+        # XHTTP transport settings for the relay-to-exit outbound.
+        xhttp:
+          # XHTTP mode used when dialing the exit node.
+          mode: "stream-one"
+          # Connection multiplexing limits for the relay-to-exit hop.
+          xmux:
+            # Concurrent proxied streams per TCP connection (randomized range; matches Xray default).
+            max_concurrency: "16-32"
+            # Rotate HTTP/2 sessions after a randomized request count range.
+            h_max_request_times: "600-900"
+            # Rotate HTTP/2 sessions after a randomized lifetime in seconds.
+            h_max_reusable_secs: "1800-3000"
+            # Application-level keep-alive interval (0 uses Xray default).
+            h_keep_alive_period: 0
   # Relay-side Hysteria2 ingress settings.
   hysteria:
     # Public UDP port exposed by the relay for Hysteria2 clients.
     port: 443
     # TLS server name presented by the Hysteria2 endpoint.
-    sni: "vk.com"
+    sni: "vk.ru"
     # Paths to the Hysteria2 TLS certificate and key on the relay host.
     tls:
       # PEM certificate path used by the Hysteria2 inbound.
       cert: "/usr/local/etc/xray/hysteria2-cert.pem"
       # PEM private key path used by the Hysteria2 inbound.
       key: "/usr/local/etc/xray/hysteria2-key.pem"
-  # Relay-side traffic monitoring helper settings.
-  monitor:
-    # Enables deployment of the local Xray traffic monitor helper.
-    enabled: true

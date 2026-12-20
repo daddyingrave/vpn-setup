@@ -42,18 +42,25 @@
       ansible.builtin.assert:
         that:
           - "'relay-node' in hostvars"
-          - "'exit-node' in hostvars"
+          - groups['exit'] | default([]) | length >= 1
           - "'subscriptions-node' in hostvars"
           - hostvars['relay-node'].ansible_host is defined
-          - hostvars['exit-node'].ansible_host is defined
           - hostvars['subscriptions-node'].ansible_host is defined
           - hostvars['subscriptions-node'].subscription_domain is defined
           - subscription_tier is defined
           - subscription_tier | length > 0
         fail_msg: >-
-          Inventory must define relay-node, exit-node, and subscriptions-node
+          Inventory must define relay-node, at least one host in [exit], and subscriptions-node
           with the host fields consumed by the templates and ops playbooks,
           and `[all:vars]` must define subscription_tier.
+
+    - name: Assert every exit inventory host defines ansible_host
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].ansible_host is defined
+          - hostvars[item].ansible_host | length > 0
+        fail_msg: "Exit inventory host `{{ item }}` must define ansible_host."
+      loop: "{{ groups['exit'] }}"
 
     - name: Build shared client URI entries
       ansible.builtin.include_tasks: ../common/build-client-uris.yml
@@ -67,7 +74,7 @@
           - client_uri_entries | length == clients | length
           - item.subscription_uri is search('^https://')
           - item.vless_uri is search('^vless://')
-          - item.vless_uri is search('([?&])sni=www\\.apple\\.com([&#]|$)')
+          - item.vless_uri is search('([?&])sni=' ~ relay.xray.inbound.vless.reality.primary_server_name | regex_escape ~ '([&#]|$)')
           - item.vless_uri is search('([?&])type=xhttp([&#]|$)')
           - item.vless_uri is search('([?&])path=%2Fapi%2Fv1%2Fpush%2Fevents([&#]|$)')
           - item.vless_uri is search('([?&])mode=stream-one([&#]|$)')
@@ -93,8 +100,14 @@
         that:
           - secrets.links.relay_to_exit.id | length > 0
           - secrets.links.relay_to_exit.id != 'replace-me'
-          - relay.xray.outbound.exit_link.flow == exit.xray.inbound.relay_link.flow
-        fail_msg: "Relay and exit must agree on the relay_to_exit identity and flow."
+          - relay.xray.outbound.exit_link.flow == ''
+          - exit.xray.inbound.relay_link.flow == ''
+          - relay.xray.outbound.exit_link.fragment is not defined
+          - relay.xray.outbound.exit_link.xhttp.mode == exit.xray.inbound.relay_link.xhttp.mode
+          - exit.xray.inbound.relay_link.xhttp.path | length > 1
+          - exit.xray.inbound.relay_link.xhttp.path is search('^/')
+          - exit.xray.inbound.relay_link.xhttp.path != relay.xray.inbound.vless.xhttp.path
+        fail_msg: "Relay and exit must agree on the relay_to_exit identity and XHTTP contract."
 
     - name: Assert Reality primary server names are included in their allowlists
       ansible.builtin.assert:
@@ -120,7 +133,10 @@
           - "'replace-me' not in secrets.exit.xray.reality.short_ids"
           - secrets.links.relay_to_exit.id | length > 0
           - secrets.links.relay_to_exit.id != 'replace-me'
-        fail_msg: "Private Reality keys and short IDs must be present for relay and exit."
+          - secrets.links.monitor.id | length > 0
+          - secrets.links.monitor.id != 'replace-me'
+          - secrets.links.monitor.id != secrets.links.relay_to_exit.id
+        fail_msg: "Private Reality keys, short IDs, relay_to_exit, and distinct monitor ID must be present."
 
     - name: Assert client identifiers are unique
       ansible.builtin.assert:
@@ -214,6 +230,7 @@
         local_matrix_exit_template_text: "{{ lookup('file', ansible_root + '/roles/xray_exit/templates/xray-exit.json.j2') }}"
         local_matrix_relay_template_text: "{{ lookup('file', ansible_root + '/roles/xray_relay/templates/xray-relay.json.j2') }}"
         local_matrix_client_template_text: "{{ lookup('file', ansible_root + '/templates/xray-test-client.json.j2') }}"
+        local_matrix_monitor_client_template_text: "{{ lookup('file', ansible_root + '/templates/xray-monitor-client.json.j2') }}"
 
     - name: Assert local matrix playbook is local-only and non-deploying
       ansible.builtin.assert:
@@ -233,7 +250,7 @@
         that:
           - local_matrix_playbook_text is search('xray_matrix_cache_dir')
           - local_matrix_playbook_text is search('\\.cache/xray-matrix')
-          - local_matrix_playbook_text is search('v26\\.3\\.27')
+          - local_matrix_playbook_text is search('v26\\.9\\.9')
           - local_matrix_playbook_text is search('global\\.xray\\.version')
           - local_matrix_playbook_text is search('ansible_facts\\.system')
           - local_matrix_playbook_text is search('ansible_facts\\.architecture')
@@ -248,7 +265,11 @@
           - local_matrix_row_text is search('roles/xray_exit/templates/xray-exit\\.json\\.j2')
           - local_matrix_row_text is search('roles/xray_relay/templates/xray-relay\\.json\\.j2')
           - local_matrix_row_text is search('templates/xray-test-client\\.json\\.j2')
+          - local_matrix_row_text is search('templates/xray-monitor-client\\.json\\.j2')
           - local_matrix_row_text is not search('templates/local-xray-matrix')
+          - local_matrix_row_text is not search('to_nice_json')
+          - local_matrix_row_text is not search('ansible_playbook_python[^\\n]*\\n\\s*- -c')
+          - local_matrix_row_text is search('scripts/local_matrix_net\\.py')
           - "local_matrix_row_text is search(\"'listen': '127\\\\.0\\\\.0\\\\.1'\")"
           - "local_matrix_row_text is search(\"'finalRules'\")"
           - "local_matrix_row_text is search(\"'action': 'allow'\")"
@@ -267,19 +288,84 @@
           - local_matrix_exit_template_text is not search('\\|\\s*default\\(')
           - local_matrix_relay_template_text is not search('\\|\\s*default\\(')
           - local_matrix_client_template_text is not search('\\|\\s*default\\(')
+          - local_matrix_monitor_client_template_text is not search('\\|\\s*default\\(')
           - local_matrix_client_template_text is search('socks')
           - local_matrix_exit_template_text is search('relay-in')
           - local_matrix_exit_template_text is search('vless')
+          - local_matrix_exit_template_text is search('xhttp')
+          - local_matrix_exit_template_text is search('xhttpSettings')
+          - local_matrix_exit_template_text is not search('xtls-rprx-vision')
           - local_matrix_exit_template_text is search('reality')
           - local_matrix_exit_template_text is search('direct')
+          - local_matrix_exit_template_text is search('loopback-metrics')
+          - local_matrix_exit_template_text is search('finalRules')
           - local_matrix_exit_template_text is search('config\\.outbound\\.direct\\.settings')
           - local_matrix_relay_template_text is search('client-in')
           - local_matrix_relay_template_text is search('hy2-in')
           - local_matrix_relay_template_text is search('xhttp')
+          - local_matrix_relay_template_text is search('xmux')
+          - local_matrix_relay_template_text is not search('fragment-out')
+          - local_matrix_relay_template_text is not search('xtls-rprx-vision')
           - local_matrix_relay_template_text is search('hysteria')
           - local_matrix_relay_template_text is search('block')
           - local_matrix_relay_template_text is search('bittorrent')
-          - local_matrix_relay_template_text is search('foreign-out')
+          - local_matrix_relay_template_text is search('burstObservatory')
+          - local_matrix_relay_template_text is search('exit-balancer')
+          - local_matrix_relay_template_text is search('loopback-metrics')
+          - local_matrix_relay_template_text is search('finalRules')
+          - "local_matrix_relay_template_text is search('\"tag\"\\s*:\\s*\"\\{\\{\\s*ep\\.tag\\s*\\}\\}\"')"
           - local_matrix_client_template_text is search('xhttp')
           - local_matrix_client_template_text is search('pinnedPeerCertSha256')
-        fail_msg: "Local Xray matrix templates must preserve loopback VLESS, Hysteria, and relay-to-exit contracts."
+        fail_msg: "Local Xray matrix templates must preserve loopback VLESS, Hysteria, burstObservatory/balancer, and loopback-metrics contracts."
+
+    - name: Assert subscriptions Nginx template exposes non-secret /health
+      ansible.builtin.assert:
+        that:
+          - subscriptions_nginx_text is search('location = /health')
+          - subscriptions_nginx_text is search('return 200 "ok\\\\n";')
+        fail_msg: "happ_subscriptions Nginx template must expose GET /health returning 200 ok."
+      vars:
+        subscriptions_nginx_text: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/templates/nginx.conf.j2') }}"
+
+    - name: Assert legacy xray_monitor role is retired
+      ansible.builtin.stat:
+        path: "{{ ansible_root }}/roles/xray_monitor"
+      register: legacy_xray_monitor_stat
+
+    - name: Fail if legacy xray_monitor role still exists
+      ansible.builtin.assert:
+        that:
+          - not legacy_xray_monitor_stat.stat.exists
+        fail_msg: "Legacy xray_monitor role must remain removed; use prometheus_node_exporter and xray_exporter."
+
+    - name: Assert relay Hysteria2 TLS assets match Xray systemd service user
+      ansible.builtin.assert:
+        that:
+          - xray_relay_tasks_text is search('owner:\s+xray')
+          - xray_relay_tasks_text is search('group:\s+xray')
+          - xray_relay_tasks_text is not search('owner:\s+nobody')
+          - xray_relay_tasks_text is not search('group:\s+nogroup')
+        fail_msg: "xray_relay Hysteria2 TLS cert and key must be owned by xray:xray to match the Xray systemd service user."
+      vars:
+        xray_relay_tasks_text: "{{ lookup('file', ansible_root + '/roles/xray_relay/tasks/main.yml') }}"
+
+    - name: Assert Ubuntu 22.04 and 26.04 compatibility contracts
+      ansible.builtin.assert:
+        that:
+          - ssh_hardening_tasks_text is search('/etc/ssh/sshd_config\\.d/00-vpn-hardening\\.conf')
+          - ssh_hardening_tasks_text is search('KbdInteractiveAuthentication no')
+          - ssh_hardening_tasks_text is search('/usr/sbin/sshd -t')
+          - ssh_hardening_tasks_text is not search('ChallengeResponseAuthentication')
+          - monitoring_playbook_text is search('/usr/bin/crontab')
+          - bootstrap_playbook_text is search('lock_timeout:')
+          - firewall_tasks_text is search('lock_timeout:')
+          - xray_install_tasks_text is search('lock_timeout:')
+          - happ_subscriptions_tasks_text is search('lock_timeout:')
+        fail_msg: "Playbooks and roles must keep Ubuntu 22.04 + 26.04 drop-in SSH hardening, crontab guard, and apt lock_timeout."
+      vars:
+        ssh_hardening_tasks_text: "{{ lookup('file', ansible_root + '/roles/ssh_hardening/tasks/main.yml') }}"
+        monitoring_playbook_text: "{{ lookup('file', ansible_root + '/playbooks/deploy/monitoring.yml') }}"
+        bootstrap_playbook_text: "{{ lookup('file', ansible_root + '/playbooks/bootstrap.yml') }}"
+        firewall_tasks_text: "{{ lookup('file', ansible_root + '/roles/firewall/tasks/main.yml') }}"
+        xray_install_tasks_text: "{{ lookup('file', ansible_root + '/roles/xray_install/tasks/main.yml') }}"
+        happ_subscriptions_tasks_text: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/tasks/main.yml') }}"

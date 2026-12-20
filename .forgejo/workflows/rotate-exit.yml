@@ -1,0 +1,104 @@
+name: Rotate VPN Exit Node
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target VPN environment
+        required: true
+        default: test
+        type: choice
+        options:
+          - test
+          - production
+      slot:
+        description: Exit slot to rotate
+        required: true
+        type: choice
+        options:
+          - kamatera
+          - hetzner
+      dry_run:
+        description: Preflight and simulate without mutating cloud resources or state
+        required: false
+        default: true
+        type: boolean
+      force_skip_preflight:
+        description: Skip dual-vantage TSPU preflight check
+        required: false
+        default: false
+        type: boolean
+      max_attempts:
+        description: Maximum candidate allocations (1-8; default 3)
+        required: false
+        default: "3"
+        type: string
+
+concurrency:
+  group: vpn-state-mutation
+  cancel-in-progress: false
+
+jobs:
+  rotate-exit:
+    name: rotate-exit-slot
+    runs-on: vpn-ops
+    steps:
+      - name: Checkout vpn-infra repository
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git init .
+          git config --local gc.auto 0
+          AUTH_B64=$(printf 'x-access-token:%s' "${FORGEJO_TOKEN}" | base64 | tr -d '\n')
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth=1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --force "${GITHUB_SHA}"
+
+      - name: Stage vpn-infra-state and decrypt environment secrets
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          REQUIRE_KNOWN_HOSTS: "false"
+          STATE_BOT_TOKEN: ${{ secrets.VPN_STATE_BOT_TOKEN }}
+          VAULT_PASSWORD: ${{ secrets.VPN_ANSIBLE_VAULT_PASSWORD }}
+          SSH_PRIVATE_KEY: ${{ secrets.VPN_SSH_PRIVATE_KEY }}
+        run: bash scripts/ci/stage-state.sh
+
+      - name: Execute exit rotation
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          SLOT: ${{ inputs.slot }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE_SKIP_PREFLIGHT: ${{ inputs.force_skip_preflight }}
+          MAX_ATTEMPTS: ${{ inputs.max_attempts }}
+          KAMATERA_API_CLIENT_ID: ${{ secrets.KAMATERA_API_CLIENT_ID }}
+          KAMATERA_API_SECRET: ${{ secrets.KAMATERA_API_SECRET }}
+          HETZNER_TOKEN: ${{ secrets.HETZNER_TOKEN }}
+          VPN_TELEGRAM_BOT_TOKEN: ${{ secrets.VPN_TELEGRAM_BOT_TOKEN }}
+          VPN_TELEGRAM_CHAT_ID: ${{ secrets.VPN_TELEGRAM_CHAT_ID }}
+        run: bash scripts/ci/rotate-exit.sh
+
+      - name: Commit and push updated vpn-infra-state
+        if: inputs.dry_run != true && inputs.dry_run != 'true'
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          SLOT: ${{ inputs.slot }}
+          STATE_BOT_TOKEN: ${{ secrets.VPN_STATE_BOT_TOKEN }}
+          COMMIT_MSG: "chore(rotation): rotate ${{ inputs.environment }} ${{ inputs.slot }} exit node"
+        run: |
+          set -euo pipefail
+          PATHS=("${VPN_INVENTORY_FILE}" "${VPN_STATE_FILE}" known_hosts "${VPN_NODES_FILE}")
+          if [ "${ENVIRONMENT}" = "test" ] && [ ! -f "${VPN_STATE_DIR}/inventory_pro.ini" ] && [ -f "${VPN_STATE_DIR}/nodes.json" ]; then
+            PATHS+=(nodes.json)
+          fi
+          bash scripts/ci/push-state.sh "${PATHS[@]}"
+
+      - name: Wipe staged secrets, keys, and state directory
+        if: always()
+        shell: bash
+        run: bash scripts/ci/wipe-state.sh

@@ -1,0 +1,49 @@
+---
+- name: Validate xray_exporter input
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Resolve xray_exporter release architecture
+  ansible.builtin.set_fact:
+    xray_exporter_arch: "{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}"
+
+- name: Ensure xray_exporter system group exists
+  ansible.builtin.group:
+    name: xray_exporter
+    system: true
+    state: present
+
+- name: Ensure xray_exporter system user exists
+  ansible.builtin.user:
+    name: xray_exporter
+    group: xray_exporter
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+
+- name: Download and install xray-exporter binary
+  ansible.builtin.get_url:
+    url: "https://github.com/compassvpn/xray-exporter/releases/download/v{{ xray_exporter.version }}/xray-exporter-linux-{{ xray_exporter_arch }}"
+    dest: /usr/local/bin/xray-exporter
+    checksum: "sha256:{{ xray_exporter.sha256[xray_exporter_arch] }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: restart xray_exporter
+
+- name: Deploy hardened xray_exporter systemd service
+  ansible.builtin.template:
+    src: xray_exporter.service.j2
+    dest: /etc/systemd/system/xray_exporter.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - reload systemd for xray_exporter
+    - restart xray_exporter
+
+- name: Enable and start xray_exporter
+  ansible.builtin.service:
+    name: xray_exporter
+    enabled: true
+    state: started

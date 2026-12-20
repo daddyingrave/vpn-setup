@@ -1,0 +1,79 @@
+name: Deploy VPN Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target VPN environment
+        required: true
+        default: test
+        type: choice
+        options:
+          - test
+          - production
+      target:
+        description: Deployment target
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - infra
+          - relay
+          - exit
+          - monitoring
+          - subscriptions
+          - sync-clients
+          - sync-subscriptions
+          - verify
+      limit:
+        description: Optional Ansible --limit host or group pattern
+        required: false
+        default: ""
+        type: string
+      check_mode:
+        description: Run Ansible with --check --diff instead of applying changes
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  deploy:
+    name: deploy-vpn-infra
+    runs-on: vpn-ops
+    steps:
+      - name: Checkout vpn-infra repository
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git init .
+          git config --local gc.auto 0
+          AUTH_B64=$(printf 'x-access-token:%s' "${FORGEJO_TOKEN}" | base64 | tr -d '\n')
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth=1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --force "${GITHUB_SHA}"
+
+      - name: Stage private state, decrypt vault secrets, and verify SSH keys
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          STATE_BOT_TOKEN: ${{ secrets.VPN_STATE_BOT_TOKEN }}
+          VAULT_PASSWORD: ${{ secrets.VPN_ANSIBLE_VAULT_PASSWORD }}
+          SSH_PRIVATE_KEY: ${{ secrets.VPN_SSH_PRIVATE_KEY }}
+        run: bash scripts/ci/stage-state.sh
+
+      - name: Execute Ansible deployment
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          LIMIT_PATTERN: ${{ inputs.limit }}
+          CHECK_MODE: ${{ inputs.check_mode }}
+        run: bash scripts/ci/deploy.sh
+
+      - name: Wipe staged secrets, keys, and state working directory
+        if: always()
+        shell: bash
+        run: bash scripts/ci/wipe-state.sh

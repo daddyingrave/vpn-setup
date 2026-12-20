@@ -3,14 +3,23 @@
 exit:
   # Exit-side Xray ingress settings.
   xray:
+    # Local Xray gRPC StatsService endpoint scraped by xray-exporter.
+    api:
+      listen: "127.0.0.1:10085"
     # Exit inbound definitions.
     inbound:
       # Private relay-to-exit VLESS + Reality listener.
       relay_link:
         # TCP port used by the relay to reach the exit node.
         port: 443
-        # VLESS flow expected from the relay outbound.
-        flow: "xtls-rprx-vision"
+        # Relay-to-exit XHTTP does not use a VLESS flow.
+        flow: ""
+        # XHTTP transport settings for the relay-to-exit inbound.
+        xhttp:
+          # HTTP path exposed by the relay-to-exit XHTTP inbound.
+          path: "/api/v2/telemetry/sync"
+          # XHTTP mode expected on the relay-to-exit hop.
+          mode: "stream-one"
         # Reality camouflage settings for the relay-to-exit listener.
         reality:
           # Real TLS target mirrored by Reality on the exit.

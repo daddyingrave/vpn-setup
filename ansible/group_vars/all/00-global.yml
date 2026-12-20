@@ -8,9 +8,9 @@ global:
   # Common Xray installation and runtime settings.
   xray:
     # Xray release to install on managed hosts.
-    version: "v26.5.3"
+    version: "v26.11.9"
     # Upstream installer entrypoint used by the install role.
-    install_url: "https://github.com/XTLS/Xray-install/raw/main/install-release.sh"
+    install_url: "https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh"
     # Directory that stores the deployed Xray config and related assets.
     config_dir: "/usr/local/etc/xray"
     # Systemd service name for Xray on managed hosts.
@@ -25,3 +25,24 @@ global:
       level: "error"
       # Address masking mode used in Xray logs.
       mask_address: "half"
+  # Loopback-only Prometheus exporter settings deployed on relay and exit hosts.
+  metrics:
+    # Dedicated Xray client email allowed to reach loopback metrics endpoints.
+    monitor_email: "homelab-monitor"
+    # Prometheus host exporter bound exclusively to loopback.
+    node_exporter:
+      version: "1.13.1"
+      listen: "127.0.0.1:9100"
+      port: 9100
+      sha256:
+        amd64: "5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477"
+        arm64: "96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48"
+    # Xray gRPC StatsService exporter bound exclusively to loopback.
+    xray_exporter:
+      version: "0.7.1"
+      listen: "127.0.0.1:9550"
+      port: 9550
+      metrics_path: "/scrape"
+      sha256:
+        amd64: "3107a3b68b259e670205580bef49329629b2f013f51fb2daf944c0c81c90d79b"
+        arm64: "12f5b1d60878e6c027d442ad0a04c69035868bc8e2c7b900fa8ca211a7d856d5"

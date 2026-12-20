@@ -1,0 +1,15 @@
+---
+- name: Assert xray_exporter input
+  ansible.builtin.assert:
+    that:
+      - xray_exporter is mapping
+      - xray_exporter.version | length > 0
+      - xray_exporter.listen is search('^127\\.0\\.0\\.1:[0-9]+$')
+      - xray_exporter.metrics_path is search('^/')
+      - xray_exporter.metrics_path != '/metrics'
+      - xray_exporter.xray_endpoint is search('^127\\.0\\.0\\.1:[0-9]+$')
+      - xray_exporter.user_traffic_metrics is boolean
+      - xray_exporter.sha256.amd64 | length == 64
+      - xray_exporter.sha256.arm64 | length == 64
+      - ansible_facts.architecture in ['x86_64', 'aarch64', 'arm64']
+    fail_msg: "xray_exporter requires version, 127.0.0.1 listen/xray_endpoint addresses, metrics_path, user_traffic_metrics boolean, and sha256 checksums."

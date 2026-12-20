@@ -18,9 +18,21 @@
       inbound:
         vless:
           listen: "0.0.0.0"
+      routing:
+        blocked_private_cidrs:
+          - "127.0.0.0/8"
+          - "10.0.0.0/8"
+          - "172.16.0.0/12"
+          - "192.168.0.0/16"
+          - "169.254.0.0/16"
+          - "::1/128"
+          - "fc00::/7"
+          - "fe80::/10"
     xray_relay_hysteria_defaults:
       listen: "0.0.0.0"
     xray_exit_config_defaults:
+      api:
+        listen: "127.0.0.1:10085"
       inbound:
         relay_link:
           listen: "0.0.0.0"
@@ -51,7 +63,6 @@
       - xray-exit.json
       - nginx-subscriptions.conf
       - xray-test-client.json
-      - xray-traffic-monitor.sh
 
   pre_tasks:
     - name: Assert inventory defines private file paths
@@ -71,18 +82,25 @@
       ansible.builtin.assert:
         that:
           - "'relay-node' in hostvars"
-          - "'exit-node' in hostvars"
+          - groups['exit'] | default([]) | length >= 1
           - "'subscriptions-node' in hostvars"
           - hostvars['relay-node'].ansible_host is defined
-          - hostvars['exit-node'].ansible_host is defined
           - hostvars['subscriptions-node'].ansible_host is defined
           - hostvars['subscriptions-node'].subscription_domain is defined
           - subscription_tier is defined
           - subscription_tier | length > 0
         fail_msg: >-
-          Inventory must define relay-node, exit-node, and subscriptions-node
+          Inventory must define relay-node, at least one host in [exit], and subscriptions-node
           with ansible_host, subscriptions-node must define subscription_domain,
           and `[all:vars]` must define subscription_tier.
+
+    - name: Assert every exit host defines ansible_host
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].ansible_host is defined
+          - hostvars[item].ansible_host | length > 0
+        fail_msg: "Exit host `{{ item }}` must define ansible_host."
+      loop: "{{ groups['exit'] }}"
 
     - name: Load private clients
       ansible.builtin.include_vars:
@@ -128,6 +146,19 @@
         - "{{ rendered_happ_dir }}"
         - "{{ validation_dir }}"
 
+    - name: Build relay validation exit endpoints list
+      ansible.builtin.set_fact:
+        validation_exit_endpoints: >-
+          {{
+            (validation_exit_endpoints | default([])) + [{
+              'name': item,
+              'tag': 'foreign-out-' ~ item,
+              'address': hostvars[item].ansible_host,
+              'inbound': exit.xray.inbound.relay_link
+            }]
+          }}
+      loop: "{{ groups['exit'] }}"
+
     - name: Project xray_relay validation input
       ansible.builtin.set_fact:
         xray_relay:
@@ -140,9 +171,14 @@
             relay: "{{ secrets.relay }}"
             exit: "{{ secrets.exit }}"
             relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
-          exit_endpoint:
-            address: "{{ hostvars['exit-node'].ansible_host }}"
-            inbound: "{{ hostvars['exit-node'].exit.xray.inbound.relay_link }}"
+            monitor_id: "{{ secrets.links.monitor.id }}"
+          metrics:
+            monitor_email: "{{ global.metrics.monitor_email }}"
+            allowed_ports:
+              - "{{ global.metrics.node_exporter.port }}"
+              - "{{ global.metrics.xray_exporter.port }}"
+              - "{{ relay.xray.metrics.port }}"
+          exit_endpoints: "{{ validation_exit_endpoints }}"
 
     - name: Render relay Xray config
       ansible.builtin.template:
@@ -150,22 +186,82 @@
         dest: "{{ rendered_dir }}/xray-relay.json"
         mode: "0644"
 
-    - name: Parse rendered relay Xray config
+    - name: Preserve primary xray_relay validation input
+      ansible.builtin.set_fact:
+        xray_relay_primary: "{{ xray_relay }}"
+
+    - name: Project synthetic dual-exit xray_relay validation input
+      ansible.builtin.set_fact:
+        xray_relay: >-
+          {{
+            xray_relay_primary | combine({
+              'exit_endpoints': [
+                {
+                  'name': 'exit-primary',
+                  'tag': 'foreign-out-exit-primary',
+                  'address': '198.51.100.11',
+                  'inbound': exit.xray.inbound.relay_link
+                },
+                {
+                  'name': 'exit-secondary',
+                  'tag': 'foreign-out-exit-secondary',
+                  'address': '198.51.100.12',
+                  'inbound': exit.xray.inbound.relay_link
+                }
+              ]
+            }, recursive=True)
+          }}
+
+    - name: Render synthetic dual-exit relay Xray config
+      ansible.builtin.template:
+        src: ../../roles/xray_relay/templates/xray-relay.json.j2
+        dest: "{{ rendered_dir }}/xray-relay-dual-exit.json"
+        mode: "0644"
+
+    - name: Restore primary xray_relay validation input
+      ansible.builtin.set_fact:
+        xray_relay: "{{ xray_relay_primary }}"
+
+    - name: Parse rendered relay Xray configs
       ansible.builtin.set_fact:
         rendered_relay_config: "{{ lookup('file', rendered_dir + '/xray-relay.json') | from_json }}"
+        rendered_relay_dual_config: "{{ lookup('file', rendered_dir + '/xray-relay-dual-exit.json') | from_json }}"
 
-    - name: Assert relay blocks BitTorrent before forwarding client traffic
+    - name: Assert relay api services, burstObservatory, balancer, metrics, policy, and routing isolation
       ansible.builtin.assert:
         that:
+          - rendered_relay_config.api.listen == relay.xray.api.listen
+          - "'StatsService' in rendered_relay_config.api.services"
+          - "'HandlerService' in rendered_relay_config.api.services"
+          - "10085 not in [global.metrics.node_exporter.port, global.metrics.xray_exporter.port, relay.xray.metrics.port]"
+          - rendered_relay_config.metrics.tag == relay.xray.metrics.tag
+          - rendered_relay_config.metrics.listen == relay.xray.metrics.listen
+          - rendered_relay_config.burstObservatory.pingConfig.httpMethod == 'GET'
+          - rendered_relay_config.burstObservatory.pingConfig.destination == relay.xray.burst_observatory.destination
+          - rendered_relay_config.policy.levels['0'].statsUserOnline == true
+          - rendered_relay_config.policy.system.statsInboundUplink == true
+          - rendered_relay_config.policy.system.statsOutboundDownlink == true
           - rendered_relay_config.outbounds | selectattr('tag', 'equalto', 'block') | selectattr('protocol', 'equalto', 'blackhole') | list | length == 1
-          - rendered_relay_config.routing.rules | length >= 2
-          - rendered_relay_config.routing.rules[0].type == 'field'
-          - rendered_relay_config.routing.rules[0].outboundTag == 'block'
-          - "'bittorrent' in rendered_relay_config.routing.rules[0].protocol"
-          - "'client-in' in rendered_relay_config.routing.rules[0].inboundTag"
-          - "'hy2-in' in rendered_relay_config.routing.rules[0].inboundTag"
-          - rendered_relay_config.routing.rules[1].outboundTag == 'foreign-out'
-        fail_msg: "Relay routing must block BitTorrent on client inbounds before forwarding other client traffic."
+          - rendered_relay_config.outbounds | selectattr('tag', 'equalto', 'loopback-metrics') | selectattr('protocol', 'equalto', 'freedom') | list | length == 1
+          - (rendered_relay_config.outbounds | selectattr('tag', 'equalto', 'loopback-metrics') | first).settings.finalRules[-1].action == 'block'
+          - rendered_relay_config.routing.balancers[0].tag == 'exit-balancer'
+          - rendered_relay_config.routing.balancers[0].strategy.type == 'leastPing'
+          - rendered_relay_config.routing.rules | length == 6
+          - rendered_relay_config.routing.rules[0].outboundTag == 'loopback-metrics'
+          - global.metrics.monitor_email in rendered_relay_config.routing.rules[0].user
+          - rendered_relay_config.routing.rules[1].outboundTag == 'block'
+          - global.metrics.monitor_email in rendered_relay_config.routing.rules[1].user
+          - rendered_relay_config.routing.rules[2].outboundTag == 'block'
+          - "'127.0.0.1/32' in rendered_relay_config.routing.rules[2].ip"
+          - rendered_relay_config.routing.rules[3].outboundTag == 'block'
+          - rendered_relay_config.routing.rules[4].outboundTag == 'block'
+          - "'bittorrent' in rendered_relay_config.routing.rules[4].protocol"
+          - "'client-in' in rendered_relay_config.routing.rules[4].inboundTag"
+          - "'hy2-in' in rendered_relay_config.routing.rules[4].inboundTag"
+          - rendered_relay_config.routing.rules[5].balancerTag == 'exit-balancer'
+          - rendered_relay_dual_config.outbounds | selectattr('tag', 'search', '^foreign-out-') | list | length == 2
+          - rendered_relay_dual_config.routing.balancers[0].fallbackTag == 'foreign-out-exit-secondary'
+        fail_msg: "Relay routing must enforce loopback-metrics isolation, private/BitTorrent blocks, burstObservatory GET, and multi-exit exit-balancer."
 
     - name: Project xray_exit validation input
       ansible.builtin.set_fact:
@@ -176,12 +272,106 @@
           secrets:
             exit: "{{ secrets.exit }}"
             relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+            monitor_id: "{{ secrets.links.monitor.id }}"
+          metrics:
+            monitor_email: "{{ global.metrics.monitor_email }}"
+            allowed_ports:
+              - "{{ global.metrics.node_exporter.port }}"
+              - "{{ global.metrics.xray_exporter.port }}"
 
     - name: Render exit Xray config
       ansible.builtin.template:
         src: ../../roles/xray_exit/templates/xray-exit.json.j2
         dest: "{{ rendered_dir }}/xray-exit.json"
         mode: "0644"
+
+    - name: Parse rendered exit Xray config
+      ansible.builtin.set_fact:
+        rendered_exit_config: "{{ lookup('file', rendered_dir + '/xray-exit.json') | from_json }}"
+
+    - name: Assert exit API, stats, and loopback-metrics isolation
+      ansible.builtin.assert:
+        that:
+          - rendered_exit_config.api.listen == exit.xray.api.listen
+          - rendered_exit_config.api.services == ['StatsService']
+          - rendered_exit_config.policy.system.statsInboundUplink == true
+          - rendered_exit_config.policy.system.statsOutboundDownlink == true
+          - rendered_exit_config.outbounds | selectattr('tag', 'equalto', 'loopback-metrics') | list | length == 1
+          - (rendered_exit_config.outbounds | selectattr('tag', 'equalto', 'loopback-metrics') | first).settings.finalRules[-1].action == 'block'
+          - rendered_exit_config.routing.rules | length == 4
+          - rendered_exit_config.routing.rules[0].outboundTag == 'loopback-metrics'
+          - global.metrics.monitor_email in rendered_exit_config.routing.rules[0].user
+          - rendered_exit_config.routing.rules[1].outboundTag == 'block'
+          - rendered_exit_config.routing.rules[2].outboundTag == 'block'
+          - rendered_exit_config.routing.rules[3].outboundTag == 'direct'
+        fail_msg: "Exit config must enable StatsService API and enforce homelab-monitor loopback-metrics isolation."
+
+    - name: Assert rendered relay-to-exit hop uses XHTTP and xmux without Vision or fragment
+      ansible.builtin.assert:
+        that:
+          - rendered_relay_foreign_out.streamSettings.network == 'xhttp'
+          - rendered_relay_foreign_out.streamSettings.xhttpSettings.path == exit.xray.inbound.relay_link.xhttp.path
+          - rendered_relay_foreign_out.streamSettings.xhttpSettings.mode == relay.xray.outbound.exit_link.xhttp.mode
+          - >-
+            (relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency is defined and
+             rendered_relay_foreign_out.streamSettings.xhttpSettings.extra.xmux.maxConcurrency == relay.xray.outbound.exit_link.xhttp.xmux.max_concurrency and
+             'maxConnections' not in rendered_relay_foreign_out.streamSettings.xhttpSettings.extra.xmux)
+            or
+            (relay.xray.outbound.exit_link.xhttp.xmux.max_connections is defined and
+             rendered_relay_foreign_out.streamSettings.xhttpSettings.extra.xmux.maxConnections == relay.xray.outbound.exit_link.xhttp.xmux.max_connections and
+             'maxConcurrency' not in rendered_relay_foreign_out.streamSettings.xhttpSettings.extra.xmux)
+          - "'flow' not in rendered_relay_foreign_out.settings.vnext[0].users[0]"
+          - rendered_relay_config.outbounds | selectattr('tag', 'equalto', 'fragment-out') | list | length == 0
+          - rendered_exit_relay_in.streamSettings.network == 'xhttp'
+          - rendered_exit_relay_in.streamSettings.xhttpSettings.path == exit.xray.inbound.relay_link.xhttp.path
+          - rendered_exit_relay_in.streamSettings.xhttpSettings.mode == exit.xray.inbound.relay_link.xhttp.mode
+          - "'flow' not in rendered_exit_relay_in.settings.clients[0]"
+        fail_msg: "Rendered relay-to-exit configs must use matching XHTTP settings, relay xmux, and omit Vision flow and fragment-out."
+      vars:
+        rendered_relay_foreign_out: "{{ (rendered_relay_config.outbounds | selectattr('tag', 'search', '^foreign-out-') | list | first) }}"
+        rendered_exit_relay_in: "{{ (rendered_exit_config.inbounds | selectattr('tag', 'equalto', 'relay-in') | list | first) }}"
+
+    - name: Render systemd units for node_exporter and xray_exporter (relay and exit)
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - src: ../../roles/prometheus_node_exporter/templates/node_exporter.service.j2
+          dest: "{{ rendered_dir }}/node_exporter.service"
+          vars_key: node
+        - src: ../../roles/xray_exporter/templates/xray_exporter.service.j2
+          dest: "{{ rendered_dir }}/xray_exporter-relay.service"
+          vars_key: xray_relay
+        - src: ../../roles/xray_exporter/templates/xray_exporter.service.j2
+          dest: "{{ rendered_dir }}/xray_exporter-exit.service"
+          vars_key: xray_exit
+      vars:
+        prometheus_node_exporter:
+          version: "{{ global.metrics.node_exporter.version }}"
+          listen: "{{ global.metrics.node_exporter.listen }}"
+          sha256: "{{ global.metrics.node_exporter.sha256 }}"
+        xray_exporter:
+          version: "{{ global.metrics.xray_exporter.version }}"
+          listen: "{{ global.metrics.xray_exporter.listen }}"
+          metrics_path: "{{ global.metrics.xray_exporter.metrics_path }}"
+          xray_endpoint: "{{ relay.xray.api.listen if item.vars_key == 'xray_relay' else exit.xray.api.listen }}"
+          user_traffic_metrics: "{{ item.vars_key == 'xray_relay' }}"
+          sha256: "{{ global.metrics.xray_exporter.sha256 }}"
+
+    - name: Assert rendered exporter systemd units enforce loopback listeners and relay-only user metrics
+      ansible.builtin.assert:
+        that:
+          - lookup('file', rendered_dir + '/node_exporter.service') is search('--web\\.listen-address=127\\.0\\.0\\.1:9100')
+          - lookup('file', rendered_dir + '/xray_exporter-relay.service') is search('--listen 127\\.0\\.0\\.1:9550')
+          - lookup('file', rendered_dir + '/xray_exporter-relay.service') is search('--log-path ""')
+          - lookup('file', rendered_dir + '/xray_exporter-relay.service') is search('--metrics-path /scrape')
+          - lookup('file', rendered_dir + '/xray_exporter-relay.service') is search('--geoip-dir /var/lib/xray_exporter')
+          - lookup('file', rendered_dir + '/xray_exporter-relay.service') is search('StateDirectory=xray_exporter')
+          - lookup('file', rendered_dir + '/xray_exporter-relay.service') is search('--user-traffic-metrics')
+          - lookup('file', rendered_dir + '/xray_exporter-exit.service') is search('--listen 127\\.0\\.0\\.1:9550')
+          - lookup('file', rendered_dir + '/xray_exporter-exit.service') is not search('--user-traffic-metrics')
+        fail_msg: "Rendered exporter units must bind to 127.0.0.1, disable access-log parsing, and enable --user-traffic-metrics on relay only."
 
     - name: Build shared client URI entries
       ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/build-client-uris.yml"
@@ -223,14 +413,17 @@
         dest: "{{ rendered_dir }}/nginx-subscriptions-direct.conf"
         mode: "0644"
 
-    - name: Assert direct-origin Nginx config keeps HTTPS and omits Cloudflare ACL
+    - name: Assert subscriptions Nginx configs expose non-secret /health and preserve origin security
       ansible.builtin.assert:
         that:
+          - lookup('file', rendered_dir + '/nginx-subscriptions.conf') is search('location = /health')
+          - lookup('file', rendered_dir + '/nginx-subscriptions.conf') is search('return 200 "ok\\\\n";')
           - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is search('listen ' ~ happ_subscriptions.nginx.listen_port ~ ' ssl http2')
+          - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is search('location = /health')
           - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is not search('Only Cloudflare edge ranges')
           - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is not search('(?m)^    allow ')
           - lookup('file', rendered_dir + '/nginx-subscriptions-direct.conf') is not search('(?m)^    deny all;$')
-        fail_msg: "Direct-origin subscriptions Nginx config must remain HTTPS-only without Cloudflare allow/deny ACLs."
+        fail_msg: "Subscriptions Nginx configs must expose /health and direct-origin config must remain HTTPS-only without Cloudflare allow/deny ACLs."
 
     - name: Restore Cloudflare-origin happ_subscriptions validation input
       ansible.builtin.set_fact:
@@ -262,50 +455,6 @@
         label: "{{ client_subscription.name }}"
       vars:
         happ_payload: "{{ lookup('file', rendered_happ_dir + '/' + client_subscription.subscription_hash) }}"
-
-    - name: Render relay traffic monitor script
-      ansible.builtin.template:
-        src: ../../roles/xray_monitor/templates/xray-traffic-monitor.sh.j2
-        dest: "{{ rendered_dir }}/xray-traffic-monitor.sh"
-        mode: "0755"
-
-    - name: Validate rendered traffic monitor shell syntax
-      ansible.builtin.command:
-        argv:
-          - bash
-          - -n
-          - "{{ rendered_dir }}/xray-traffic-monitor.sh"
-      changed_when: false
-
-    - name: Validate rendered traffic monitor runtime path
-      ansible.builtin.shell: |
-        set -euo pipefail
-        fake_bin="{{ validation_dir }}/fake-bin"
-        mkdir -p "$fake_bin"
-        cp "{{ rendered_dir }}/xray-traffic-monitor.sh" "{{ validation_dir }}/xray-traffic-monitor.sh"
-        sed -i.bak \
-          -e 's|^STATE_FILE=.*|STATE_FILE="{{ validation_dir }}/traffic_state.txt"|' \
-          -e 's|^REPORT_FILE=.*|REPORT_FILE="{{ validation_dir }}/traffic_report.txt"|' \
-          "{{ validation_dir }}/xray-traffic-monitor.sh"
-        cat > "$fake_bin/xray" <<'EOF'
-        #!/usr/bin/env bash
-        cat <<'JSON'
-        {"stat":[{"name":"user>>>alice>>>traffic>>>downlink","value":1024},{"name":"user>>>alice>>>traffic>>>uplink","value":2048}]}
-        JSON
-        EOF
-        cat > "$fake_bin/jq" <<'EOF'
-        #!/usr/bin/env bash
-        cat >/dev/null
-        printf '%s\n' \
-          'user>>>alice>>>traffic>>>downlink 1024' \
-          'user>>>alice>>>traffic>>>uplink 2048'
-        EOF
-        chmod +x "$fake_bin/xray" "$fake_bin/jq"
-        PATH="$fake_bin:$PATH" bash "{{ validation_dir }}/xray-traffic-monitor.sh"
-        test -s "{{ validation_dir }}/traffic_report.txt"
-      args:
-        executable: /bin/bash
-      changed_when: false
 
     - name: Project local test client validation context
       ansible.builtin.set_fact:
@@ -417,6 +566,7 @@
       changed_when: false
       loop:
         - xray-relay.json
+        - xray-relay-dual-exit.json
         - xray-exit.json
         - xray-test-client.json
       loop_control:
@@ -457,27 +607,36 @@
           - "/CN={{ relay.hysteria.sni }}"
       changed_when: false
 
-    - name: Copy relay config for local semantic validation
+    - name: Copy relay configs for local semantic validation
       ansible.builtin.command:
         argv:
           - cp
-          - "{{ rendered_dir }}/xray-relay.json"
-          - "{{ validation_dir }}/xray-relay.json"
+          - "{{ rendered_dir }}/{{ item }}"
+          - "{{ validation_dir }}/{{ item }}"
       changed_when: false
+      loop:
+        - xray-relay.json
+        - xray-relay-dual-exit.json
 
     - name: Patch relay validation cert path
       ansible.builtin.replace:
-        path: "{{ validation_dir }}/xray-relay.json"
+        path: "{{ validation_dir }}/{{ item }}"
         regexp: "{{ relay.hysteria.tls.cert | regex_escape }}"
         replace: "{{ validation_dir }}/hy2-cert.pem"
       changed_when: false
+      loop:
+        - xray-relay.json
+        - xray-relay-dual-exit.json
 
     - name: Patch relay validation key path
       ansible.builtin.replace:
-        path: "{{ validation_dir }}/xray-relay.json"
+        path: "{{ validation_dir }}/{{ item }}"
         regexp: "{{ relay.hysteria.tls.key | regex_escape }}"
         replace: "{{ validation_dir }}/hy2-key.pem"
       changed_when: false
+      loop:
+        - xray-relay.json
+        - xray-relay-dual-exit.json
 
     - name: Validate relay config semantics
       ansible.builtin.command:
@@ -486,8 +645,11 @@
           - run
           - -test
           - -c
-          - "{{ validation_dir }}/xray-relay.json"
+          - "{{ validation_dir }}/{{ item }}"
       changed_when: false
+      loop:
+        - xray-relay.json
+        - xray-relay-dual-exit.json
 
     - name: Validate exit config semantics
       ansible.builtin.command:

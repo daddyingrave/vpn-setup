@@ -1,0 +1,89 @@
+name: Manage VPN Clients (Zero-Restart)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target VPN environment
+        required: true
+        default: production
+        type: choice
+        options:
+          - test
+          - production
+      action:
+        description: Client mutation action
+        required: true
+        type: choice
+        options:
+          - add
+          - remove
+          - rotate
+      client_name:
+        description: Client name (letters, digits, dot, dash, underscore)
+        required: true
+        type: string
+      dry_run:
+        description: Validate and preview without mutating live relay, subscriptions, or state
+        required: false
+        default: true
+        type: boolean
+      show_url:
+        description: Print only the target client's Happ subscription URL on add/rotate
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: vpn-state-mutation
+  cancel-in-progress: false
+
+jobs:
+  manage-client:
+    name: manage-client-zero-restart
+    runs-on: vpn-ops
+    steps:
+      - name: Checkout vpn-infra repository
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git init .
+          git config --local gc.auto 0
+          AUTH_B64=$(printf 'x-access-token:%s' "${FORGEJO_TOKEN}" | base64 | tr -d '\n')
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth=1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --force "${GITHUB_SHA}"
+
+      - name: Stage vpn-infra-state and decrypt environment secrets
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          STATE_BOT_TOKEN: ${{ secrets.VPN_STATE_BOT_TOKEN }}
+          VAULT_PASSWORD: ${{ secrets.VPN_ANSIBLE_VAULT_PASSWORD }}
+          SSH_PRIVATE_KEY: ${{ secrets.VPN_SSH_PRIVATE_KEY }}
+        run: bash scripts/ci/stage-state.sh
+
+      - name: Update clients.yml, sync relay without restart, and publish subscriptions
+        shell: bash
+        env:
+          ACTION: ${{ inputs.action }}
+          CLIENT_NAME: ${{ inputs.client_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SHOW_URL: ${{ inputs.show_url }}
+        run: bash scripts/ci/manage-clients.sh
+
+      - name: Commit and push updated vpn-infra-state
+        if: inputs.dry_run != true && inputs.dry_run != 'true'
+        shell: bash
+        env:
+          STATE_BOT_TOKEN: ${{ secrets.VPN_STATE_BOT_TOKEN }}
+          COMMIT_MSG: "chore(clients): ${{ inputs.action }} ${{ inputs.environment }} client ${{ inputs.client_name }}"
+        run: bash scripts/ci/push-state.sh "local/${VPN_LOCAL_DIR}/clients.yml"
+
+      - name: Wipe staged secrets, keys, and state directory
+        if: always()
+        shell: bash
+        run: bash scripts/ci/wipe-state.sh

@@ -3,10 +3,14 @@
   ansible.builtin.import_tasks: validate.yml
 
 - name: Install Nginx
-  apt:
-    name: nginx
+  ansible.builtin.apt:
+    name:
+      - iproute2
+      - nginx
+      - openssl
     state: present
     update_cache: true
+    lock_timeout: 120
 
 - name: Generate self-signed TLS certificate for Nginx
   command: >
@@ -14,6 +18,7 @@
     -keyout /etc/nginx/ssl-cert-snakeoil.key
     -out /etc/nginx/ssl-cert-snakeoil.pem
     -subj "/C=RU/ST=Moscow/L=Moscow/O=Happ/OU=Sub/CN={{ happ_subscriptions.domain }}"
+    -addext "subjectAltName=DNS:{{ happ_subscriptions.domain }}"
   args:
     creates: /etc/nginx/ssl-cert-snakeoil.pem
   notify: restart nginx

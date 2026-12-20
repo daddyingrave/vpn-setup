@@ -1,0 +1,32 @@
+[Unit]
+Description=Xray Prometheus Exporter
+Wants=network-online.target xray.service
+After=network-online.target xray.service
+
+[Service]
+User=xray_exporter
+Group=xray_exporter
+Type=simple
+ExecStart=/usr/local/bin/xray-exporter \
+  --listen {{ xray_exporter.listen }} \
+  --metrics-path {{ xray_exporter.metrics_path }} \
+  --xray-endpoint {{ xray_exporter.xray_endpoint }} \
+  --geoip-dir /var/lib/xray_exporter \
+  --log-path ""{% if xray_exporter.user_traffic_metrics %} \
+  --user-traffic-metrics{% endif %}
+
+Restart=on-failure
+RestartSec=5s
+StateDirectory=xray_exporter
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

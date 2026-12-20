@@ -1,0 +1,129 @@
+---
+- import_playbook: ../common/require-explicit-inventory.yml
+
+- name: Manage a client in the selected local clients file (secret-safe)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_root: "{{ ansible_config_file | dirname }}"
+    target_file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+  pre_tasks:
+    - name: Assert client_action and client_name are valid
+      ansible.builtin.assert:
+        that:
+          - client_action is defined
+          - client_action in ['add', 'remove', 'rotate']
+          - client_name is defined
+          - client_name | length > 0
+          - client_name is match('^[A-Za-z0-9_.-]+$')
+          - client_name != global.metrics.monitor_email
+        fail_msg: >-
+          Pass `-e client_action=add|remove|rotate -e client_name=<name>`
+          (letters, numbers, dot, dash, underscore; not reserved monitor email).
+
+    - name: Check clients file exists
+      ansible.builtin.stat:
+        path: "{{ target_file }}"
+      register: clients_file_stat
+
+    - name: Fail when clients file is missing
+      ansible.builtin.assert:
+        that:
+          - clients_file_stat.stat.exists
+          - clients_file_stat.stat.isreg
+        fail_msg: "Clients file is missing. Run playbooks/prepare/generate-clients.yml first."
+
+    - name: Load clients file
+      ansible.builtin.include_vars:
+        file: "{{ target_file }}"
+
+    - name: Assert clients file shape
+      ansible.builtin.assert:
+        that:
+          - clients is defined
+          - clients | type_debug == 'list'
+        fail_msg: "Clients file must define `clients` as a list."
+
+    - name: Assert precondition for add
+      ansible.builtin.assert:
+        that:
+          - client_name not in (clients | selectattr('name', 'defined') | map(attribute='name') | list)
+        fail_msg: "Client `{{ client_name }}` already exists."
+      when: client_action == 'add'
+
+    - name: Assert precondition for remove or rotate
+      ansible.builtin.assert:
+        that:
+          - client_name in (clients | selectattr('name', 'defined') | map(attribute='name') | list)
+        fail_msg: "Client `{{ client_name }}` does not exist."
+      when: client_action in ['remove', 'rotate']
+
+    - name: Refuse removing the last remaining client
+      ansible.builtin.assert:
+        that:
+          - clients | length > 1
+        fail_msg: "Refusing to remove the last remaining client."
+      when: client_action == 'remove'
+
+  tasks:
+    - name: Select UUIDv7-capable local Python
+      ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/select-uuid7-python.yml"
+      when: client_action in ['add', 'rotate']
+
+    - name: Generate UUIDv7
+      ansible.builtin.command:
+        argv:
+          - "{{ uuid7_python_bin }}"
+          - "{{ ansible_root }}/../scripts/gen_uuid7.py"
+      register: generated_client_uuid
+      changed_when: false
+      no_log: true
+      when: client_action in ['add', 'rotate']
+
+    - name: Generate Hysteria auth value
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - rand
+          - -hex
+          - "16"
+      register: generated_hysteria_auth
+      changed_when: false
+      no_log: true
+      when: client_action in ['add', 'rotate']
+
+    - name: Build updated clients list for add
+      ansible.builtin.set_fact:
+        updated_clients: "{{ clients + [{'id': generated_client_uuid.stdout, 'name': client_name, 'hy2_auth': generated_hysteria_auth.stdout}] }}"
+      no_log: true
+      when: client_action == 'add'
+
+    - name: Build updated clients list for rotate
+      ansible.builtin.set_fact:
+        updated_clients: >-
+          {{
+            (clients | rejectattr('name', 'equalto', client_name) | list)
+            + [{'id': generated_client_uuid.stdout, 'name': client_name, 'hy2_auth': generated_hysteria_auth.stdout}]
+          }}
+      no_log: true
+      when: client_action == 'rotate'
+
+    - name: Build updated clients list for remove
+      ansible.builtin.set_fact:
+        updated_clients: "{{ clients | rejectattr('name', 'equalto', client_name) | list }}"
+      no_log: true
+      when: client_action == 'remove'
+
+    - name: Save updated clients file
+      ansible.builtin.copy:
+        dest: "{{ target_file }}"
+        mode: "0600"
+        content: "{{ {'clients': updated_clients} | to_nice_yaml(indent=2, sort_keys=false) }}"
+      diff: false
+      no_log: true
+
+    - name: Print secret-safe summary
+      ansible.builtin.debug:
+        msg: "Action '{{ client_action }}' applied for client '{{ client_name }}' (total clients: {{ updated_clients | length }})."

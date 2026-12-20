@@ -1,5 +1,5 @@
 ---
-# Enable Xray service and verify it's running
+# Enable Xray service and verify Xray + loopback-only exporters are running
 
 - name: Enable Xray service on boot
   service:
@@ -37,3 +37,82 @@
       --- Last logs ---
       {{ xray_logs.stdout }}
   when: xray_status.stdout != "active"
+
+- name: Check loopback exporter service statuses
+  ansible.builtin.command: "systemctl is-active {{ item }}"
+  loop: "{{ xray_verify.exporter_services }}"
+  register: exporter_statuses
+  changed_when: false
+  failed_when: false
+
+- name: Fail if any loopback exporter service is not active
+  ansible.builtin.assert:
+    that:
+      - item.stdout == 'active'
+    fail_msg: "Exporter service {{ item.item }} is not active on {{ inventory_hostname }} ({{ item.stdout | default('') }})."
+  loop: "{{ exporter_statuses.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Wait for loopback telemetry ports to listen
+  ansible.builtin.wait_for:
+    host: "127.0.0.1"
+    port: "{{ item }}"
+    state: started
+    timeout: 30
+  loop: "{{ xray_verify.loopback_ports }}"
+
+- name: Inspect listening TCP sockets on host
+  ansible.builtin.command: ss -H -ltn
+  register: listening_tcp_sockets
+  changed_when: false
+
+- name: Assert telemetry ports listen strictly on 127.0.0.1
+  ansible.builtin.assert:
+    that:
+      - listening_tcp_sockets.stdout_lines | select('search', '127\\.0\\.0\\.1:' ~ (item | string) ~ '\\b') | list | length > 0
+      - listening_tcp_sockets.stdout_lines | select('search', '(0\\.0\\.0\\.0|\\[::\\]|\\*):' ~ (item | string) ~ '\\b') | list | length == 0
+    fail_msg: "Telemetry port {{ item }} on {{ inventory_hostname }} must listen exclusively on 127.0.0.1."
+  loop: "{{ xray_verify.loopback_ports }}"
+
+- name: Verify fq qdisc and BBR TCP congestion control
+  when: xray_verify.expect_bbr | default(false) | bool
+  block:
+    - name: Read current TCP congestion control and default qdisc
+      ansible.builtin.command: sysctl -n net.ipv4.tcp_congestion_control net.core.default_qdisc
+      register: xray_bbr_sysctl
+      changed_when: false
+
+    - name: Assert BBR congestion control and fq qdisc are active
+      ansible.builtin.assert:
+        that:
+          - (xray_bbr_sysctl.stdout_lines[0] | default('') | trim) == 'bbr'
+          - (xray_bbr_sysctl.stdout_lines[1] | default('') | trim) == 'fq'
+        fail_msg: "Expected bbr + fq on {{ inventory_hostname }}, got {{ xray_bbr_sysctl.stdout_lines }}."
+
+- name: Verify Relay xray-online-metrics timer and textfile output
+  when: xray_verify.expect_online_metrics_timer | default(false) | bool
+  block:
+    - name: Check xray-online-metrics timer status
+      ansible.builtin.command: systemctl is-active xray-online-metrics.timer
+      register: xray_online_timer_status
+      changed_when: false
+      failed_when: false
+
+    - name: Assert xray-online-metrics timer is active
+      ansible.builtin.assert:
+        that:
+          - xray_online_timer_status.stdout == 'active'
+        fail_msg: "xray-online-metrics.timer is not active on {{ inventory_hostname }} ({{ xray_online_timer_status.stdout | default('') }})."
+
+    - name: Fetch node_exporter metrics on Relay to confirm textfile collector output
+      ansible.builtin.uri:
+        url: "http://{{ xray_verify.node_exporter_listen }}/metrics"
+        return_content: true
+      register: relay_node_exporter_metrics
+
+    - name: Assert vpn_user_online_total is exposed by node_exporter
+      ansible.builtin.assert:
+        that:
+          - "'vpn_user_online_total' in relay_node_exporter_metrics.content"
+        fail_msg: "Expected vpn_user_online_total metric from node_exporter textfile collector on {{ inventory_hostname }}."

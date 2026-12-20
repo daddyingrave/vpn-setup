@@ -7,7 +7,16 @@
       - xray_relay.global.xray.log.level | length > 0
       - xray_relay.global.xray.log.mask_address | length > 0
       - xray_relay.config.api.listen | length > 0
-    fail_msg: "xray_relay.global.xray is incomplete."
+      - xray_relay.config.metrics.tag | length > 0
+      - xray_relay.config.metrics.listen | length > 0
+      - xray_relay.config.burst_observatory.destination is search('^https?://')
+      - xray_relay.config.burst_observatory.http_method in ['GET', 'HEAD']
+      - xray_relay.config.burst_observatory.interval | length > 0
+      - xray_relay.config.burst_observatory.timeout | length > 0
+      - xray_relay.config.burst_observatory.sampling is number
+      - xray_relay.config.burst_observatory.sampling >= 1
+      - xray_relay.config.routing.blocked_private_cidrs is sequence
+    fail_msg: "xray_relay global/metrics/burst_observatory configuration is incomplete."
 
 - name: Assert xray_relay client inbound input
   ansible.builtin.assert:
@@ -29,12 +38,50 @@
 - name: Assert xray_relay exit outbound input
   ansible.builtin.assert:
     that:
-      - xray_relay.config.outbound.exit_link.flow | length > 0
-      - xray_relay.config.outbound.exit_link.fragment.enabled is boolean
-      - xray_relay.exit_endpoint.address | length > 0
-      - xray_relay.exit_endpoint.inbound.port is number
-      - xray_relay.exit_endpoint.inbound.reality.primary_server_name | length > 0
-    fail_msg: "xray_relay exit endpoint input is incomplete."
+      - xray_relay.config.outbound.exit_link.flow is defined
+      - xray_relay.config.outbound.exit_link.flow | length == 0
+      - xray_relay.config.outbound.exit_link.fragment is not defined
+      - xray_relay.config.outbound.exit_link.xhttp.mode in ['packet-up', 'stream-up', 'stream-one', 'auto']
+      - xray_relay.config.outbound.exit_link.xhttp.xmux is mapping
+      - (xray_relay.config.outbound.exit_link.xhttp.xmux.max_connections is defined) != (xray_relay.config.outbound.exit_link.xhttp.xmux.max_concurrency is defined)
+      - >-
+        (xray_relay.config.outbound.exit_link.xhttp.xmux.max_connections is defined and
+         ((xray_relay.config.outbound.exit_link.xhttp.xmux.max_connections is number and xray_relay.config.outbound.exit_link.xhttp.xmux.max_connections > 0) or
+          (xray_relay.config.outbound.exit_link.xhttp.xmux.max_connections is string and xray_relay.config.outbound.exit_link.xhttp.xmux.max_connections is match('^[1-9][0-9]*(-[1-9][0-9]*)?$'))))
+        or
+        (xray_relay.config.outbound.exit_link.xhttp.xmux.max_concurrency is defined and
+         ((xray_relay.config.outbound.exit_link.xhttp.xmux.max_concurrency is number and xray_relay.config.outbound.exit_link.xhttp.xmux.max_concurrency > 0) or
+          (xray_relay.config.outbound.exit_link.xhttp.xmux.max_concurrency is string and xray_relay.config.outbound.exit_link.xhttp.xmux.max_concurrency is match('^[1-9][0-9]*(-[1-9][0-9]*)?$'))))
+      - xray_relay.config.outbound.exit_link.xhttp.xmux.h_max_request_times is defined
+      - xray_relay.config.outbound.exit_link.xhttp.xmux.h_max_reusable_secs is defined
+      - xray_relay.config.outbound.exit_link.xhttp.xmux.h_keep_alive_period is number
+      - xray_relay.exit_endpoints | length >= 1
+      - (xray_relay.exit_endpoints | map(attribute='tag') | list | unique | length) == (xray_relay.exit_endpoints | length)
+    fail_msg: "xray_relay exit outbound configuration is incomplete."
+
+- name: Assert each xray_relay exit endpoint is complete
+  ansible.builtin.assert:
+    that:
+      - item.name | length > 0
+      - item.tag is search('^foreign-out-')
+      - item.address | length > 0
+      - item.inbound.port is number
+      - item.inbound.xhttp.path | length > 1
+      - item.inbound.xhttp.path is search('^/')
+      - item.inbound.xhttp.mode in ['packet-up', 'stream-up', 'stream-one', 'auto']
+      - item.inbound.reality.primary_server_name | length > 0
+      - item.inbound.mldsa65.enabled is boolean
+    fail_msg: "xray_relay exit endpoint `{{ item.name | default('unknown') }}` is incomplete."
+  loop: "{{ xray_relay.exit_endpoints }}"
+  loop_control:
+    label: "{{ item.name | default(item.tag) }}"
+
+- name: Assert xray_relay metrics input
+  ansible.builtin.assert:
+    that:
+      - xray_relay.metrics.monitor_email | length > 0
+      - xray_relay.metrics.allowed_ports | length > 0
+    fail_msg: "xray_relay.metrics must define monitor_email and non-empty allowed_ports."
 
 - name: Assert xray_relay hysteria input
   ansible.builtin.assert:
@@ -66,6 +113,8 @@
       - xray_relay.secrets.exit.xray.reality.public_key | length > 0
       - xray_relay.secrets.exit.xray.reality.short_ids | length > 0
       - xray_relay.secrets.relay_to_exit_id | length > 0
+      - xray_relay.secrets.monitor_id | length > 0
+      - xray_relay.secrets.monitor_id != xray_relay.secrets.relay_to_exit_id
     fail_msg: "xray_relay secrets are incomplete."
 
 - name: Assert xray_relay ML-DSA relay material when enabled
@@ -75,9 +124,9 @@
     fail_msg: "Relay ML-DSA seed is required when relay ML-DSA is enabled."
   when: xray_relay.config.inbound.vless.mldsa65.enabled
 
-- name: Assert xray_relay ML-DSA exit material when enabled
+- name: Assert xray_relay ML-DSA exit material when any exit enables ML-DSA
   ansible.builtin.assert:
     that:
       - xray_relay.secrets.exit.xray.mldsa65.verify | length > 0
-    fail_msg: "Exit ML-DSA verify value is required when exit ML-DSA is enabled."
-  when: xray_relay.exit_endpoint.inbound.mldsa65.enabled
+    fail_msg: "Exit ML-DSA verify value is required when any exit enables ML-DSA."
+  when: xray_relay.exit_endpoints | selectattr('inbound.mldsa65.enabled', 'equalto', true) | list | length > 0

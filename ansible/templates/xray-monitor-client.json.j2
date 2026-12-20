@@ -1,0 +1,88 @@
+{% set mc = xray_monitor_client -%}
+{% set relay_socks = mc.socks.relay -%}
+{% set exit_socks = mc.socks.exit -%}
+{% set relay_outbound = mc.outbounds.relay -%}
+{% set exit_outbound = mc.outbounds.exit -%}
+{% set monitor_endpoints = [
+  {"tag": relay_outbound.tag, "target": mc.relay, "xray_secrets": mc.secrets.relay.xray},
+  {"tag": exit_outbound.tag, "target": mc.exit, "xray_secrets": mc.secrets.exit.xray}
+] -%}
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "tag": "{{ relay_socks.tag }}",
+      "listen": "{{ relay_socks.listen }}",
+      "port": {{ relay_socks.port }},
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": false
+      }
+    },
+    {
+      "tag": "{{ exit_socks.tag }}",
+      "listen": "{{ exit_socks.listen }}",
+      "port": {{ exit_socks.port }},
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": false
+      }
+    }
+  ],
+  "outbounds": [
+{% for endpoint in monitor_endpoints %}
+    {
+      "tag": "{{ endpoint.tag }}",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "{{ endpoint.target.address }}",
+            "port": {{ endpoint.target.inbound.port }},
+            "users": [
+              {
+                "id": "{{ mc.monitor_id }}",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "{{ endpoint.target.inbound.xhttp.path }}",
+          "mode": "{{ endpoint.target.inbound.xhttp.mode }}"
+        },
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "{{ endpoint.target.inbound.reality.primary_server_name }}",
+          "fingerprint": "chrome",
+          "password": "{{ endpoint.xray_secrets.reality.public_key }}",
+          "shortId": "{{ endpoint.xray_secrets.reality.short_ids[0] }}"{% if endpoint.target.inbound.mldsa65.enabled %},
+          "mldsa65Verify": "{{ endpoint.xray_secrets.mldsa65.verify }}"
+{% endif %}
+        }
+      }
+    }{{ "," if not loop.last else "" }}
+{% endfor %}
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["{{ relay_socks.tag }}"],
+        "outboundTag": "{{ relay_outbound.tag }}"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["{{ exit_socks.tag }}"],
+        "outboundTag": "{{ exit_outbound.tag }}"
+      }
+    ]
+  }
+}

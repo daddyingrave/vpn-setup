@@ -1,0 +1,9 @@
+---
+- name: reload systemd for xray_exporter
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: restart xray_exporter
+  ansible.builtin.service:
+    name: xray_exporter
+    state: restarted

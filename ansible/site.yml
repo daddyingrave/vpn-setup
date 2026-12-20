@@ -20,4 +20,5 @@
 - import_playbook: playbooks/deploy/relay.yml
 - import_playbook: playbooks/deploy/exit.yml
 - import_playbook: playbooks/deploy/subscriptions.yml
+- import_playbook: playbooks/deploy/monitoring.yml
 - import_playbook: playbooks/deploy/verify.yml

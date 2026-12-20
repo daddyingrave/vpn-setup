@@ -1,11 +1,18 @@
 ---
 - import_playbook: ../common/require-explicit-inventory.yml
 
-- name: Xray nodes - enable and verify Xray
+- name: Xray nodes - enable and verify Xray and loopback exporters
   hosts: relay,exit
   become: true
   vars:
     xray_verify:
       service_name: "{{ global.xray.service_name }}"
+      exporter_services:
+        - node_exporter
+        - xray_exporter
+      expect_bbr: true
+      expect_online_metrics_timer: "{{ 'relay' in group_names }}"
+      node_exporter_listen: "{{ global.metrics.node_exporter.listen }}"
+      loopback_ports: "{{ [global.metrics.node_exporter.port, global.metrics.xray_exporter.port] + ([relay.xray.metrics.port] if 'relay' in group_names else []) }}"
   roles:
     - xray_verify

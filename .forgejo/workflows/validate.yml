@@ -1,0 +1,103 @@
+name: Validate VPN Infrastructure
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  static-and-unit:
+    name: static-and-unit
+    runs-on: vpn-ops
+    steps:
+      - name: Checkout repository
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git init .
+          git config --local gc.auto 0
+          AUTH_B64=$(printf 'x-access-token:%s' "${FORGEJO_TOKEN}" | base64 | tr -d '\n')
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth=1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --force "${GITHUB_SHA}"
+
+      - name: Generate ephemeral CI test inventory and synthetic secrets
+        shell: bash
+        run: bash scripts/ci/setup-test-fixtures.sh
+
+      - name: Run offline contract, render, and Xray validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ansible
+          ansible-playbook playbooks/ops/validate.yml -i inventory_test.ini
+
+      - name: Run Python unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -v
+
+      - name: Clean ephemeral CI test fixtures
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf ansible/inventory_test.ini ansible/local ansible/rendered
+
+  xray-matrix:
+    name: xray-matrix-${{ matrix.version }}
+    runs-on: vpn-ops
+    container:
+      image: git.example.com/homelab/vpn-toolbox:stable
+      volumes:
+        - /srv/home-lab/data/ci-cache/xray-matrix:/cache/xray-matrix:z
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in sync with xray_matrix_default_versions and global.xray.version.
+        version:
+          - "v26.9.9"
+          - "v26.11.9"
+    steps:
+      - name: Checkout repository
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git init .
+          git config --local gc.auto 0
+          AUTH_B64=$(printf 'x-access-token:%s' "${FORGEJO_TOKEN}" | base64 | tr -d '\n')
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth=1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --force "${GITHUB_SHA}"
+
+      - name: Generate ephemeral CI test inventory and synthetic secrets
+        shell: bash
+        run: bash scripts/ci/setup-test-fixtures.sh
+
+      - name: Run local dual-exit Xray matrix (${{ matrix.version }})
+        shell: bash
+        env:
+          MATRIX_VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          cd ansible
+          ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini \
+            -e "{\"xray_matrix_versions\": [\"${MATRIX_VERSION}\"], \"xray_matrix_cache_dir\": \"/cache/xray-matrix\"}"
+
+      - name: Clean ephemeral CI test fixtures
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf ansible/inventory_test.ini ansible/local ansible/rendered

@@ -27,7 +27,8 @@ server {
     ssl_certificate_key /etc/nginx/ssl-cert-snakeoil.key;
 
     ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_ecdh_curve X25519:P-256:P-384;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305:ECDHE+AES128:RSA+AES128:ECDHE+AES256:RSA+AES256;
     ssl_prefer_server_ciphers on;
 
     root {{ happ_subscriptions.web_root }};
@@ -43,6 +44,15 @@ server {
     # Security: Drop all requests to undefined paths immediately (no HTTP response)
     location / {
         return 444;
+    }
+
+    location = /health {
+        limit_except GET {
+            deny all;
+        }
+        default_type "text/plain; charset=utf-8";
+        add_header Cache-Control "no-store" always;
+        return 200 "ok\n";
     }
 
     location /sub/ {

@@ -91,40 +91,30 @@
     - "{{ xray_matrix_current_work_dir }}/logs"
     - "{{ xray_matrix_current_work_dir }}/pids"
     - "{{ xray_matrix_current_work_dir }}/probe"
+    - "{{ xray_matrix_current_work_dir }}/metrics"
 
 - name: Allocate local ports for matrix row
   ansible.builtin.command:
     argv:
       - "{{ ansible_playbook_python }}"
-      - -c
-      - |
-        import contextlib, json, socket
-        tcp_names = [
-            "exit_vless",
-            "relay_vless",
-            "relay_api",
-            "client_vless_socks",
-            "client_hysteria_socks",
-            "probe_http",
-        ]
-        sockets = []
-        ports = {}
-        try:
-            for name in tcp_names:
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                sock.bind(("127.0.0.1", 0))
-                sock.listen(1)
-                ports[name] = sock.getsockname()[1]
-                sockets.append(sock)
-            udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            udp_sock.bind(("127.0.0.1", 0))
-            ports["relay_hysteria"] = udp_sock.getsockname()[1]
-            sockets.append(udp_sock)
-            print(json.dumps(ports, sort_keys=True))
-        finally:
-            for sock in sockets:
-                with contextlib.suppress(Exception):
-                    sock.close()
+      - "{{ ansible_root }}/scripts/local_matrix_net.py"
+      - allocate-ports
+      - --tcp
+      - exit_1_vless
+      - exit_2_vless
+      - exit_1_api
+      - exit_2_api
+      - relay_vless
+      - relay_api
+      - relay_metrics
+      - client_vless_socks
+      - client_hysteria_socks
+      - monitor_relay_socks
+      - monitor_exit_socks
+      - probe_http
+      - mock_metrics_http
+      - --udp
+      - relay_hysteria
   register: xray_matrix_ports_json
   changed_when: false
 
@@ -144,11 +134,26 @@
     dest: "{{ xray_matrix_current_work_dir }}/hysteria_key.pem"
     mode: "0600"
 
-- name: Write local probe body
+- name: Write local probe bodies
   ansible.builtin.copy:
     dest: "{{ xray_matrix_current_work_dir }}/probe/ok.txt"
     mode: "0644"
     content: "xray-matrix-ok\n"
+
+- name: Write 64 KB local payload probe file
+  ansible.builtin.copy:
+    dest: "{{ xray_matrix_current_work_dir }}/probe/64k.bin"
+    mode: "0644"
+    content: "{{ 'A' * 65536 }}"
+
+- name: Write mock Prometheus metrics payload
+  ansible.builtin.copy:
+    dest: "{{ xray_matrix_current_work_dir }}/metrics/metrics"
+    mode: "0644"
+    content: |
+      # HELP mock_exporter_up Mock loopback exporter status
+      # TYPE mock_exporter_up gauge
+      mock_exporter_up 1
 
 - name: Build local matrix render context
   ansible.builtin.set_fact:
@@ -160,43 +165,63 @@
       client: "{{ xray_matrix_client }}"
       ports: "{{ xray_matrix_ports }}"
       paths:
-        exit_config: "{{ xray_matrix_current_work_dir }}/configs/exit.json"
+        exit1_config: "{{ xray_matrix_current_work_dir }}/configs/exit1.json"
+        exit2_config: "{{ xray_matrix_current_work_dir }}/configs/exit2.json"
         relay_config: "{{ xray_matrix_current_work_dir }}/configs/relay.json"
         client_config: "{{ xray_matrix_current_work_dir }}/configs/client.json"
+        monitor_client_config: "{{ xray_matrix_current_work_dir }}/configs/monitor-client.json"
         hysteria_cert: "{{ xray_matrix_current_work_dir }}/hysteria_cert.pem"
         hysteria_key: "{{ xray_matrix_current_work_dir }}/hysteria_key.pem"
-        exit_access_log: "{{ xray_matrix_current_work_dir }}/logs/exit-access.log"
-        exit_error_log: "{{ xray_matrix_current_work_dir }}/logs/exit-error.log"
+        exit1_access_log: "{{ xray_matrix_current_work_dir }}/logs/exit1-access.log"
+        exit1_error_log: "{{ xray_matrix_current_work_dir }}/logs/exit1-error.log"
+        exit2_access_log: "{{ xray_matrix_current_work_dir }}/logs/exit2-access.log"
+        exit2_error_log: "{{ xray_matrix_current_work_dir }}/logs/exit2-error.log"
         relay_access_log: "{{ xray_matrix_current_work_dir }}/logs/relay-access.log"
         relay_error_log: "{{ xray_matrix_current_work_dir }}/logs/relay-error.log"
         client_access_log: "{{ xray_matrix_current_work_dir }}/logs/client-access.log"
         client_error_log: "{{ xray_matrix_current_work_dir }}/logs/client-error.log"
         http_log: "{{ xray_matrix_current_work_dir }}/logs/http.log"
-        exit_pid: "{{ xray_matrix_current_work_dir }}/pids/exit.pid"
+        metrics_http_log: "{{ xray_matrix_current_work_dir }}/logs/metrics-http.log"
+        exit1_pid: "{{ xray_matrix_current_work_dir }}/pids/exit1.pid"
+        exit2_pid: "{{ xray_matrix_current_work_dir }}/pids/exit2.pid"
         relay_pid: "{{ xray_matrix_current_work_dir }}/pids/relay.pid"
         client_pid: "{{ xray_matrix_current_work_dir }}/pids/client.pid"
+        monitor_client_pid: "{{ xray_matrix_current_work_dir }}/pids/monitor-client.pid"
         http_pid: "{{ xray_matrix_current_work_dir }}/pids/http.pid"
+        metrics_http_pid: "{{ xray_matrix_current_work_dir }}/pids/metrics-http.pid"
 
 - name: Project local matrix inputs for main config templates
   ansible.builtin.set_fact:
+    xray_exit_base:
+      secrets:
+        exit: "{{ secrets.exit }}"
+        relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+        monitor_id: "{{ secrets.links.monitor.id }}"
+      metrics:
+        monitor_email: "{{ global.metrics.monitor_email }}"
+        allowed_ports:
+          - "{{ xray_matrix_ports.mock_metrics_http }}"
     xray_exit:
       global:
         xray: >-
           {{
             global.xray | combine({
               'log': global.xray.log | combine({
-                'access': xray_matrix_context.paths.exit_access_log,
-                'error': xray_matrix_context.paths.exit_error_log
+                'access': xray_matrix_context.paths.exit1_access_log,
+                'error': xray_matrix_context.paths.exit1_error_log
               }, recursive=True)
             }, recursive=True)
           }}
       config: >-
         {{
           exit.xray | combine({
+            'api': {
+              'listen': '127.0.0.1:' ~ (xray_matrix_ports.exit_1_api | string)
+            },
             'inbound': {
               'relay_link': exit.xray.inbound.relay_link | combine({
                 'listen': '127.0.0.1',
-                'port': xray_matrix_ports.exit_vless | int
+                'port': xray_matrix_ports.exit_1_vless | int
               }, recursive=True)
             },
             'outbound': {
@@ -208,6 +233,9 @@
                       'network': 'tcp',
                       'ip': ['127.0.0.1'],
                       'port': xray_matrix_ports.probe_http | string
+                    },
+                    {
+                      'action': 'block'
                     }
                   ]
                 }
@@ -218,6 +246,61 @@
       secrets:
         exit: "{{ secrets.exit }}"
         relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+        monitor_id: "{{ secrets.links.monitor.id }}"
+      metrics:
+        monitor_email: "{{ global.metrics.monitor_email }}"
+        allowed_ports:
+          - "{{ xray_matrix_ports.mock_metrics_http }}"
+    xray_exit_2:
+      global:
+        xray: >-
+          {{
+            global.xray | combine({
+              'log': global.xray.log | combine({
+                'access': xray_matrix_context.paths.exit2_access_log,
+                'error': xray_matrix_context.paths.exit2_error_log
+              }, recursive=True)
+            }, recursive=True)
+          }}
+      config: >-
+        {{
+          exit.xray | combine({
+            'api': {
+              'listen': '127.0.0.1:' ~ (xray_matrix_ports.exit_2_api | string)
+            },
+            'inbound': {
+              'relay_link': exit.xray.inbound.relay_link | combine({
+                'listen': '127.0.0.1',
+                'port': xray_matrix_ports.exit_2_vless | int
+              }, recursive=True)
+            },
+            'outbound': {
+              'direct': {
+                'settings': {
+                  'finalRules': [
+                    {
+                      'action': 'allow',
+                      'network': 'tcp',
+                      'ip': ['127.0.0.1'],
+                      'port': xray_matrix_ports.probe_http | string
+                    },
+                    {
+                      'action': 'block'
+                    }
+                  ]
+                }
+              }
+            }
+          }, recursive=True)
+        }}
+      secrets:
+        exit: "{{ secrets.exit }}"
+        relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+        monitor_id: "{{ secrets.links.monitor.id }}"
+      metrics:
+        monitor_email: "{{ global.metrics.monitor_email }}"
+        allowed_ports:
+          - "{{ xray_matrix_ports.mock_metrics_http }}"
     xray_relay:
       global:
         xray: >-
@@ -235,11 +318,33 @@
             'api': {
               'listen': '127.0.0.1:' ~ (xray_matrix_ports.relay_api | string)
             },
+            'metrics': {
+              'tag': 'metrics-out',
+              'listen': '127.0.0.1:' ~ (xray_matrix_ports.relay_metrics | string),
+              'port': xray_matrix_ports.relay_metrics | int
+            },
+            'burst_observatory': {
+              'destination': 'http://127.0.0.1:' ~ (xray_matrix_ports.probe_http | string) ~ '/64k.bin',
+              'http_method': 'GET',
+              'interval': '2s',
+              'timeout': '2s',
+              'sampling': 2
+            },
             'inbound': {
               'vless': relay.xray.inbound.vless | combine({
                 'listen': '127.0.0.1',
                 'port': xray_matrix_ports.relay_vless | int
               }, recursive=True)
+            },
+            'routing': {
+              'blocked_private_cidrs': [
+                '10.0.0.0/8',
+                '172.16.0.0/12',
+                '192.168.0.0/16',
+                '169.254.0.0/16',
+                'fc00::/7',
+                'fe80::/10'
+              ]
             }
           }, recursive=True)
         }}
@@ -260,9 +365,21 @@
         relay: "{{ secrets.relay }}"
         exit: "{{ secrets.exit }}"
         relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
-      exit_endpoint:
-        address: "127.0.0.1"
-        inbound: "{{ exit.xray.inbound.relay_link | combine({'port': xray_matrix_ports.exit_vless | int}, recursive=True) }}"
+        monitor_id: "{{ secrets.links.monitor.id }}"
+      metrics:
+        monitor_email: "{{ global.metrics.monitor_email }}"
+        allowed_ports:
+          - "{{ xray_matrix_ports.mock_metrics_http }}"
+          - "{{ xray_matrix_ports.relay_metrics }}"
+      exit_endpoints:
+        - name: "exit-1"
+          tag: "foreign-out-exit-1"
+          address: "127.0.0.1"
+          inbound: "{{ exit.xray.inbound.relay_link | combine({'port': xray_matrix_ports.exit_1_vless | int}, recursive=True) }}"
+        - name: "exit-2"
+          tag: "foreign-out-exit-2"
+          address: "127.0.0.1"
+          inbound: "{{ exit.xray.inbound.relay_link | combine({'port': xray_matrix_ports.exit_2_vless | int}, recursive=True) }}"
     xray_test_client:
       relay_address: "127.0.0.1"
       relay:
@@ -287,6 +404,31 @@
           tag: "vless-chain"
         hysteria:
           tag: "hy2-chain"
+    xray_monitor_client:
+      monitor_id: "{{ secrets.links.monitor.id }}"
+      relay:
+        address: "127.0.0.1"
+        inbound: "{{ relay.xray.inbound.vless | combine({'port': xray_matrix_ports.relay_vless | int}, recursive=True) }}"
+      exit:
+        address: "127.0.0.1"
+        inbound: "{{ exit.xray.inbound.relay_link | combine({'port': xray_matrix_ports.exit_1_vless | int}, recursive=True) }}"
+      secrets:
+        relay: "{{ secrets.relay }}"
+        exit: "{{ secrets.exit }}"
+      socks:
+        relay:
+          tag: "socks-monitor-relay"
+          listen: "127.0.0.1"
+          port: "{{ xray_matrix_ports.monitor_relay_socks | int }}"
+        exit:
+          tag: "socks-monitor-exit"
+          listen: "127.0.0.1"
+          port: "{{ xray_matrix_ports.monitor_exit_socks | int }}"
+      outbounds:
+        relay:
+          tag: "monitor-relay"
+        exit:
+          tag: "monitor-exit"
 
 - name: Run local matrix row
   block:
@@ -294,11 +436,26 @@
       ansible.builtin.set_fact:
         failed_stage: "render"
 
-    - name: Render local exit config
+    - name: Render local exit-1 config
       ansible.builtin.template:
         src: ../../roles/xray_exit/templates/xray-exit.json.j2
-        dest: "{{ xray_matrix_context.paths.exit_config }}"
+        dest: "{{ xray_matrix_context.paths.exit1_config }}"
         mode: "0600"
+
+    - name: Preserve exit-1 fact and switch xray_exit to exit-2
+      ansible.builtin.set_fact:
+        xray_exit_1: "{{ xray_exit }}"
+        xray_exit: "{{ xray_exit_2 }}"
+
+    - name: Render local exit-2 config
+      ansible.builtin.template:
+        src: ../../roles/xray_exit/templates/xray-exit.json.j2
+        dest: "{{ xray_matrix_context.paths.exit2_config }}"
+        mode: "0600"
+
+    - name: Restore xray_exit fact to exit-1
+      ansible.builtin.set_fact:
+        xray_exit: "{{ xray_exit_1 }}"
 
     - name: Render local relay config
       ansible.builtin.template:
@@ -312,16 +469,16 @@
         dest: "{{ xray_matrix_context.paths.client_config }}"
         mode: "0600"
 
-    - name: Parse local exit config
-      ansible.builtin.set_fact:
-        xray_matrix_rendered_exit: "{{ lookup('file', xray_matrix_context.paths.exit_config) | from_json }}"
+    - name: Render local monitor client config
+      ansible.builtin.template:
+        src: ../../templates/xray-monitor-client.json.j2
+        dest: "{{ xray_matrix_context.paths.monitor_client_config }}"
+        mode: "0600"
 
-    - name: Parse local relay config
+    - name: Parse local matrix configs
       ansible.builtin.set_fact:
+        xray_matrix_rendered_exit: "{{ lookup('file', xray_matrix_context.paths.exit1_config) | from_json }}"
         xray_matrix_rendered_relay: "{{ lookup('file', xray_matrix_context.paths.relay_config) | from_json }}"
-
-    - name: Parse local client config
-      ansible.builtin.set_fact:
         xray_matrix_rendered_client: "{{ lookup('file', xray_matrix_context.paths.client_config) | from_json }}"
 
     - name: Assert local rendered configs use loopback listeners
@@ -332,14 +489,18 @@
           - xray_matrix_rendered_client.inbounds | map(attribute='listen') | unique | list == ['127.0.0.1']
         fail_msg: "Local matrix configs must listen only on 127.0.0.1."
 
-    - name: Assert local relay keeps BitTorrent block before forwarding
+    - name: Assert local relay keeps loopback isolation and BitTorrent block before exit-balancer
       ansible.builtin.assert:
         that:
           - xray_matrix_rendered_relay.outbounds | selectattr('tag', 'equalto', 'block') | selectattr('protocol', 'equalto', 'blackhole') | list | length == 1
-          - xray_matrix_rendered_relay.routing.rules[0].outboundTag == 'block'
-          - "'bittorrent' in xray_matrix_rendered_relay.routing.rules[0].protocol"
-          - xray_matrix_rendered_relay.routing.rules[1].outboundTag == 'foreign-out'
-        fail_msg: "Local relay matrix config must preserve production BitTorrent blocking order."
+          - xray_matrix_rendered_relay.outbounds | selectattr('tag', 'equalto', 'loopback-metrics') | selectattr('protocol', 'equalto', 'freedom') | list | length == 1
+          - xray_matrix_rendered_relay.routing.rules[0].outboundTag == 'loopback-metrics'
+          - xray_matrix_rendered_relay.routing.rules[1].outboundTag == 'block'
+          - xray_matrix_rendered_relay.routing.rules[2].outboundTag == 'block'
+          - xray_matrix_rendered_relay.routing.rules[4].outboundTag == 'block'
+          - "'bittorrent' in xray_matrix_rendered_relay.routing.rules[4].protocol"
+          - xray_matrix_rendered_relay.routing.rules[5].balancerTag == 'exit-balancer'
+        fail_msg: "Local relay matrix config must preserve loopback isolation, BitTorrent blocking, and exit-balancer order."
 
     - name: Assert local exit allows only the loopback probe through freedom private-IP protection
       ansible.builtin.assert:
@@ -363,39 +524,25 @@
       ansible.builtin.set_fact:
         failed_stage: "config validation"
 
-    - name: Validate local exit config
+    - name: Validate local Xray configs
       ansible.builtin.command:
         argv:
           - "{{ xray_matrix_binary_path }}"
           - run
           - -test
           - -c
-          - "{{ xray_matrix_context.paths.exit_config }}"
+          - "{{ item }}"
       changed_when: false
+      loop:
+        - "{{ xray_matrix_context.paths.exit1_config }}"
+        - "{{ xray_matrix_context.paths.exit2_config }}"
+        - "{{ xray_matrix_context.paths.relay_config }}"
+        - "{{ xray_matrix_context.paths.client_config }}"
+        - "{{ xray_matrix_context.paths.monitor_client_config }}"
 
-    - name: Validate local relay config
-      ansible.builtin.command:
-        argv:
-          - "{{ xray_matrix_binary_path }}"
-          - run
-          - -test
-          - -c
-          - "{{ xray_matrix_context.paths.relay_config }}"
-      changed_when: false
-
-    - name: Validate local client config
-      ansible.builtin.command:
-        argv:
-          - "{{ xray_matrix_binary_path }}"
-          - run
-          - -test
-          - -c
-          - "{{ xray_matrix_context.paths.client_config }}"
-      changed_when: false
-
-    - name: Set failed stage to start probe server
+    - name: Set failed stage to start probe servers
       ansible.builtin.set_fact:
-        failed_stage: "start probe server"
+        failed_stage: "start probe servers"
 
     - name: Start local HTTP probe server
       ansible.builtin.shell: >-
@@ -412,36 +559,70 @@
       ansible.builtin.set_fact:
         xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.http_pid] }}"
 
-    - name: Wait for local HTTP probe server listener
-      ansible.builtin.wait_for:
-        host: "127.0.0.1"
-        port: "{{ xray_matrix_ports.probe_http }}"
-        state: started
-        timeout: 10
-
-    - name: Set failed stage to start exit
-      ansible.builtin.set_fact:
-        failed_stage: "start exit"
-
-    - name: Start local exit Xray
+    - name: Start local mock metrics HTTP server
       ansible.builtin.shell: >-
-        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.exit_config }}"
-        > "{{ xray_matrix_current_work_dir }}/logs/exit-stdout.log" 2>&1 &
-        echo $! > "{{ xray_matrix_context.paths.exit_pid }}"
+        nohup "{{ ansible_playbook_python }}" -m http.server {{ xray_matrix_ports.mock_metrics_http }}
+        --bind 127.0.0.1
+        --directory "{{ xray_matrix_current_work_dir }}/metrics"
+        > "{{ xray_matrix_context.paths.metrics_http_log }}" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.metrics_http_pid }}"
       args:
         executable: /bin/bash
       changed_when: true
 
-    - name: Remember local exit pid
+    - name: Remember local mock metrics HTTP server pid
       ansible.builtin.set_fact:
-        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.exit_pid] }}"
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.metrics_http_pid] }}"
 
-    - name: Wait for local exit listener
+    - name: Wait for local HTTP probe and mock metrics listeners
       ansible.builtin.wait_for:
         host: "127.0.0.1"
-        port: "{{ xray_matrix_ports.exit_vless }}"
+        port: "{{ item }}"
         state: started
         timeout: 10
+      loop:
+        - "{{ xray_matrix_ports.probe_http }}"
+        - "{{ xray_matrix_ports.mock_metrics_http }}"
+
+    - name: Set failed stage to start exits
+      ansible.builtin.set_fact:
+        failed_stage: "start exits"
+
+    - name: Start local exit-1 Xray
+      ansible.builtin.shell: >-
+        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.exit1_config }}"
+        > "{{ xray_matrix_current_work_dir }}/logs/exit1-stdout.log" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.exit1_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remember local exit-1 pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.exit1_pid] }}"
+
+    - name: Start local exit-2 Xray
+      ansible.builtin.shell: >-
+        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.exit2_config }}"
+        > "{{ xray_matrix_current_work_dir }}/logs/exit2-stdout.log" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.exit2_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remember local exit-2 pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.exit2_pid] }}"
+
+    - name: Wait for local exit listeners
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: "{{ item }}"
+        state: started
+        timeout: 10
+      loop:
+        - "{{ xray_matrix_ports.exit_1_vless }}"
+        - "{{ xray_matrix_ports.exit_2_vless }}"
 
     - name: Set failed stage to start relay
       ansible.builtin.set_fact:
@@ -460,12 +641,15 @@
       ansible.builtin.set_fact:
         xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.relay_pid] }}"
 
-    - name: Wait for local relay VLESS listener
+    - name: Wait for local relay VLESS and metrics listeners
       ansible.builtin.wait_for:
         host: "127.0.0.1"
-        port: "{{ xray_matrix_ports.relay_vless }}"
+        port: "{{ item }}"
         state: started
         timeout: 10
+      loop:
+        - "{{ xray_matrix_ports.relay_vless }}"
+        - "{{ xray_matrix_ports.relay_metrics }}"
 
     - name: Wait briefly for local relay UDP Hysteria listener
       ansible.builtin.pause:
@@ -475,24 +659,14 @@
       ansible.builtin.command:
         argv:
           - "{{ ansible_playbook_python }}"
-          - -c
-          - |
-            import errno, socket, sys
-            port = int(sys.argv[1])
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            try:
-                sock.bind(("127.0.0.1", port))
-            except OSError as exc:
-                raise SystemExit(0 if exc.errno == errno.EADDRINUSE else 1)
-            finally:
-                sock.close()
-            raise SystemExit(1)
+          - "{{ ansible_root }}/scripts/local_matrix_net.py"
+          - assert-udp-bound
           - "{{ xray_matrix_ports.relay_hysteria | string }}"
       changed_when: false
 
-    - name: Set failed stage to start client
+    - name: Set failed stage to start clients
       ansible.builtin.set_fact:
-        failed_stage: "start client"
+        failed_stage: "start clients"
 
     - name: Start local client Xray
       ansible.builtin.shell: >-
@@ -507,25 +681,53 @@
       ansible.builtin.set_fact:
         xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.client_pid] }}"
 
-    - name: Wait for local VLESS SOCKS listener
-      ansible.builtin.wait_for:
-        host: "127.0.0.1"
-        port: "{{ xray_matrix_ports.client_vless_socks }}"
-        state: started
-        timeout: 10
+    - name: Start local monitor client Xray
+      ansible.builtin.shell: >-
+        nohup "{{ xray_matrix_binary_path }}" run -c "{{ xray_matrix_context.paths.monitor_client_config }}"
+        > "{{ xray_matrix_current_work_dir }}/logs/monitor-client-stdout.log" 2>&1 &
+        echo $! > "{{ xray_matrix_context.paths.monitor_client_pid }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
 
-    - name: Wait for local Hysteria SOCKS listener
+    - name: Remember local monitor client pid
+      ansible.builtin.set_fact:
+        xray_matrix_started_pids: "{{ xray_matrix_started_pids + [xray_matrix_context.paths.monitor_client_pid] }}"
+
+    - name: Wait for local client and monitor SOCKS listeners
       ansible.builtin.wait_for:
         host: "127.0.0.1"
-        port: "{{ xray_matrix_ports.client_hysteria_socks }}"
+        port: "{{ item }}"
         state: started
         timeout: 10
+      loop:
+        - "{{ xray_matrix_ports.client_vless_socks }}"
+        - "{{ xray_matrix_ports.client_hysteria_socks }}"
+        - "{{ xray_matrix_ports.monitor_relay_socks }}"
+        - "{{ xray_matrix_ports.monitor_exit_socks }}"
+
+    - name: Set failed stage to wait for burstObservatory initial probes
+      ansible.builtin.set_fact:
+        failed_stage: "burstObservatory initial health"
+
+    - name: Wait until burstObservatory marks both exits alive in /debug/vars
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ xray_matrix_ports.relay_metrics }}/debug/vars"
+        return_content: true
+        timeout: 2
+      register: xray_matrix_obs_init
+      retries: 20
+      delay: 1
+      until:
+        - (xray_matrix_obs_init.status | default(0)) == 200
+        - ((xray_matrix_obs_init.json | default({})).observatory | default({})).get('foreign-out-exit-1', {}).get('alive', false) is sameas true
+        - ((xray_matrix_obs_init.json | default({})).observatory | default({})).get('foreign-out-exit-2', {}).get('alive', false) is sameas true
 
     - name: Set failed stage to VLESS probe
       ansible.builtin.set_fact:
         failed_stage: "VLESS probe"
 
-    - name: Probe local HTTP endpoint through VLESS chain
+    - name: Probe local HTTP and 64 KB endpoints through VLESS chain
       ansible.builtin.command:
         argv:
           - curl
@@ -550,6 +752,33 @@
           VLESS probe failed for version={{ matrix_version }},
           stdout={{ xray_matrix_vless_probe.stdout | trim }},
           stderr={{ xray_matrix_vless_probe.stderr | default('') | trim }}.
+
+    - name: Verify VLESS 64 KB download size
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ xray_matrix_ports.client_vless_socks }}"
+          - --connect-timeout
+          - "{{ xray_matrix_connect_timeout | string }}"
+          - --max-time
+          - "{{ xray_matrix_probe_timeout | string }}"
+          - -o
+          - /dev/null
+          - -w
+          - "%{size_download}"
+          - "http://127.0.0.1:{{ xray_matrix_ports.probe_http }}/64k.bin"
+      register: xray_matrix_vless_64k
+      changed_when: false
+
+    - name: Assert VLESS downloaded full 64 KB payload
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_vless_64k.stdout | int == 65536
+        fail_msg: "VLESS 64 KB probe expected 65536 bytes, got {{ xray_matrix_vless_64k.stdout }}."
 
     - name: Set failed stage to Hysteria probe
       ansible.builtin.set_fact:
@@ -581,6 +810,254 @@
           stdout={{ xray_matrix_hysteria_probe.stdout | trim }},
           stderr={{ xray_matrix_hysteria_probe.stderr | default('') | trim }}.
 
+    - name: Verify Hysteria 64 KB download size
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ xray_matrix_ports.client_hysteria_socks }}"
+          - --connect-timeout
+          - "{{ xray_matrix_connect_timeout | string }}"
+          - --max-time
+          - "{{ xray_matrix_probe_timeout | string }}"
+          - -o
+          - /dev/null
+          - -w
+          - "%{size_download}"
+          - "http://127.0.0.1:{{ xray_matrix_ports.probe_http }}/64k.bin"
+      register: xray_matrix_hy2_64k
+      changed_when: false
+
+    - name: Assert Hysteria downloaded full 64 KB payload
+      ansible.builtin.assert:
+        that:
+          - xray_matrix_hy2_64k.stdout | int == 65536
+        fail_msg: "Hysteria 64 KB probe expected 65536 bytes, got {{ xray_matrix_hy2_64k.stdout }}."
+
+    - name: Set failed stage to loopback metrics isolation checks
+      ansible.builtin.set_fact:
+        failed_stage: "loopback metrics isolation"
+
+    - name: Fetch mock /metrics and relay /debug/vars as homelab-monitor through relay
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5://127.0.0.1:{{ xray_matrix_ports.monitor_relay_socks }}"
+          - --connect-timeout
+          - "5"
+          - --max-time
+          - "10"
+          - "{{ item }}"
+      loop:
+        - "http://127.0.0.1:{{ xray_matrix_ports.mock_metrics_http }}/metrics"
+        - "http://127.0.0.1:{{ xray_matrix_ports.relay_metrics }}/debug/vars"
+      register: monitor_relay_ok
+      changed_when: false
+
+    - name: Fetch mock /metrics as homelab-monitor directly through exit-1
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5://127.0.0.1:{{ xray_matrix_ports.monitor_exit_socks }}"
+          - --connect-timeout
+          - "5"
+          - --max-time
+          - "10"
+          - "http://127.0.0.1:{{ xray_matrix_ports.mock_metrics_http }}/metrics"
+      register: monitor_exit_ok
+      changed_when: false
+
+    - name: Assert homelab-monitor received expected metrics payloads
+      ansible.builtin.assert:
+        that:
+          - "'mock_exporter_up 1' in monitor_relay_ok.results[0].stdout"
+          - "'observatory' in monitor_relay_ok.results[1].stdout"
+          - "'mock_exporter_up 1' in monitor_exit_ok.stdout"
+        fail_msg: "homelab-monitor must be able to read loopback metrics and /debug/vars via relay and exit."
+
+    - name: Verify homelab-monitor is blocked from non-metrics ports on relay and exit
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5://127.0.0.1:{{ item }}"
+          - --connect-timeout
+          - "3"
+          - --max-time
+          - "5"
+          - "http://127.0.0.1:{{ xray_matrix_ports.probe_http }}/ok.txt"
+      loop:
+        - "{{ xray_matrix_ports.monitor_relay_socks }}"
+        - "{{ xray_matrix_ports.monitor_exit_socks }}"
+      register: monitor_blocked_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Assert homelab-monitor cannot reach general probe endpoint
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0
+        fail_msg: "SECURITY FAILURE: homelab-monitor was able to reach non-metrics port via {{ item.item }}!"
+      loop: "{{ monitor_blocked_probe.results }}"
+
+    - name: Verify regular client is blocked from loopback metrics and /debug/vars
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ xray_matrix_ports.client_vless_socks }}"
+          - --connect-timeout
+          - "3"
+          - --max-time
+          - "5"
+          - "{{ item }}"
+      loop:
+        - "http://127.0.0.1:{{ xray_matrix_ports.mock_metrics_http }}/metrics"
+        - "http://127.0.0.1:{{ xray_matrix_ports.relay_metrics }}/debug/vars"
+      register: client_blocked_metrics
+      changed_when: false
+      failed_when: false
+
+    - name: Assert regular client cannot reach loopback metrics endpoints
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0
+        fail_msg: "SECURITY FAILURE: regular VPN client reached metrics endpoint {{ item.item }}!"
+      loop: "{{ client_blocked_metrics.results }}"
+
+    - name: Verify homelab-monitor is blocked from DNS-resolved localhost metrics targets
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ item }}"
+          - --connect-timeout
+          - "3"
+          - --max-time
+          - "5"
+          - "http://localhost:{{ xray_matrix_ports.mock_metrics_http }}/metrics"
+      loop:
+        - "{{ xray_matrix_ports.monitor_relay_socks }}"
+        - "{{ xray_matrix_ports.monitor_exit_socks }}"
+      register: monitor_blocked_dns_localhost
+      changed_when: false
+      failed_when: false
+
+    - name: Assert homelab-monitor cannot reach DNS-resolved localhost metrics endpoints
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0
+        fail_msg: "SECURITY FAILURE: homelab-monitor reached localhost metrics via {{ item.item }}!"
+      loop: "{{ monitor_blocked_dns_localhost.results }}"
+
+    - name: Verify regular client is blocked from DNS-resolved localhost metrics targets
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ xray_matrix_ports.client_vless_socks }}"
+          - --connect-timeout
+          - "3"
+          - --max-time
+          - "5"
+          - "http://localhost:{{ xray_matrix_ports.mock_metrics_http }}/metrics"
+      register: client_blocked_dns_localhost
+      changed_when: false
+      failed_when: false
+      when: matrix_version != 'v26.3.27'
+
+    - name: Assert regular client cannot reach DNS-resolved localhost metrics endpoints
+      ansible.builtin.assert:
+        that:
+          - client_blocked_dns_localhost.rc != 0
+        fail_msg: "SECURITY FAILURE: regular VPN client reached DNS-resolved localhost metrics!"
+      when: matrix_version != 'v26.3.27'
+
+    - name: Set failed stage to dual-exit failover verification
+      ansible.builtin.set_fact:
+        failed_stage: "dual-exit failover"
+
+    - name: Kill local exit-1 process to simulate exit failure
+      ansible.builtin.shell: |
+        pid="$(cat '{{ xray_matrix_context.paths.exit1_pid }}')"
+        kill "$pid"
+        for _ in 1 2 3 4 5; do
+          kill -0 "$pid" 2>/dev/null || exit 0
+          sleep 1
+        done
+        kill -9 "$pid" 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Wait for burstObservatory to detect exit-1 down while exit-2 stays alive
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ xray_matrix_ports.relay_metrics }}/debug/vars"
+        return_content: true
+        timeout: 2
+      register: xray_matrix_obs_failover
+      retries: 30
+      delay: 1
+      until:
+        - (xray_matrix_obs_failover.status | default(0)) == 200
+        - not (((xray_matrix_obs_failover.json | default({})).observatory | default({})).get('foreign-out-exit-1', {}).get('alive', false) | bool)
+        - ((((xray_matrix_obs_failover.json | default({})).observatory | default({})).get('foreign-out-exit-1', {}).get('health_ping', {}).get('fail', 0)) | int) >= 1
+        - ((xray_matrix_obs_failover.json | default({})).observatory | default({})).get('foreign-out-exit-2', {}).get('alive', false) is sameas true
+
+    - name: Verify VLESS and Hysteria2 still transfer 64 KB through surviving exit-2
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -fsS
+          - --noproxy
+          - ""
+          - -x
+          - "socks5h://127.0.0.1:{{ item }}"
+          - --connect-timeout
+          - "{{ xray_matrix_connect_timeout | string }}"
+          - --max-time
+          - "{{ xray_matrix_probe_timeout | string }}"
+          - -o
+          - /dev/null
+          - -w
+          - "%{size_download}"
+          - "http://127.0.0.1:{{ xray_matrix_ports.probe_http }}/64k.bin"
+      loop:
+        - "{{ xray_matrix_ports.client_vless_socks }}"
+        - "{{ xray_matrix_ports.client_hysteria_socks }}"
+      register: xray_matrix_failover_64k
+      changed_when: false
+
+    - name: Assert failover 64 KB downloads succeeded on both transports
+      ansible.builtin.assert:
+        that:
+          - item.stdout | int == 65536
+        fail_msg: "Failover 64 KB probe failed on SOCKS port {{ item.item }}: {{ item.stdout }}."
+      loop: "{{ xray_matrix_failover_64k.results }}"
+
     - name: Report successful local matrix row
       ansible.builtin.debug:
         msg:
@@ -590,6 +1067,8 @@
           client: "{{ xray_matrix_client.name | default(xray_matrix_client.id) }}"
           vless_probe: "{{ xray_matrix_vless_probe.stdout }}"
           hysteria_probe: "{{ xray_matrix_hysteria_probe.stdout }}"
+          observatory_initial: "{{ xray_matrix_obs_init.json.observatory }}"
+          observatory_failover: "{{ xray_matrix_obs_failover.json.observatory }}"
 
   rescue:
     - name: Tail local matrix logs
@@ -616,9 +1095,11 @@
           binary_version: "{{ xray_matrix_binary_version.stdout | default('') | trim }}"
           work_dir: "{{ xray_matrix_current_work_dir }}"
           configs:
-            exit: "{{ xray_matrix_context.paths.exit_config | default('') }}"
+            exit1: "{{ xray_matrix_context.paths.exit1_config | default('') }}"
+            exit2: "{{ xray_matrix_context.paths.exit2_config | default('') }}"
             relay: "{{ xray_matrix_context.paths.relay_config | default('') }}"
             client: "{{ xray_matrix_context.paths.client_config | default('') }}"
+            monitor_client: "{{ xray_matrix_context.paths.monitor_client_config | default('') }}"
           logs: "{{ xray_matrix_log_tail.stdout | default('(no logs)') }}"
 
   always:

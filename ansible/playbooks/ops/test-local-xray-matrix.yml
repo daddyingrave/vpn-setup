@@ -9,7 +9,7 @@
     ansible_root: "{{ ansible_config_file | dirname }}"
     xray_matrix_cache_dir: "{{ ansible_root }}/.cache/xray-matrix"
     xray_matrix_default_versions:
-      - "v26.3.27"
+      - "v26.9.9"
       - "{{ global.xray.version }}"
     xray_matrix_keep_work_dir_effective: "{{ xray_matrix_keep_work_dir | default(false) | bool }}"
     xray_matrix_external_probe_enabled_effective: "{{ xray_matrix_external_probe_enabled | default(false) | bool }}"

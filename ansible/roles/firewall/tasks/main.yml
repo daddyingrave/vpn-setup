@@ -3,10 +3,11 @@
   ansible.builtin.import_tasks: validate.yml
 
 - name: Install UFW
-  apt:
+  ansible.builtin.apt:
     name: ufw
     state: present
     update_cache: true
+    lock_timeout: 120
 
 - name: Set UFW default deny incoming
   ufw:

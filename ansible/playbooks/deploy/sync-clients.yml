@@ -1,0 +1,201 @@
+---
+- import_playbook: ../common/require-explicit-inventory.yml
+
+- name: Relay - sync Xray clients dynamically without restarting Xray
+  hosts: relay
+  become: true
+  vars:
+    xray_relay_config_defaults:
+      api:
+        listen: "127.0.0.1:10085"
+      inbound:
+        vless:
+          listen: "0.0.0.0"
+      routing:
+        blocked_private_cidrs:
+          - "127.0.0.0/8"
+          - "10.0.0.0/8"
+          - "172.16.0.0/12"
+          - "192.168.0.0/16"
+          - "169.254.0.0/16"
+          - "::1/128"
+          - "fc00::/7"
+          - "fe80::/10"
+    xray_relay_hysteria_defaults:
+      listen: "0.0.0.0"
+    xray_sync_helper_src: "{{ ansible_root }}/../scripts/xray_client_sync.py"
+  pre_tasks:
+    - name: Define Ansible project root
+      ansible.builtin.set_fact:
+        ansible_root: "{{ ansible_config_file | dirname }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Assert at least one exit host exists
+      ansible.builtin.assert:
+        that:
+          - groups['exit'] | default([]) | length >= 1
+        fail_msg: "Client sync requires at least one exit host."
+
+    - name: Assert every exit host defines ansible_host and relay_link
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].ansible_host is defined
+          - hostvars[item].ansible_host | length > 0
+          - hostvars[item].exit is defined
+          - hostvars[item].exit.xray.inbound.relay_link is defined
+        fail_msg: "Exit host `{{ item }}` must define ansible_host and exit.xray.inbound.relay_link."
+      loop: "{{ groups['exit'] }}"
+
+    - name: Build relay exit endpoints list
+      ansible.builtin.set_fact:
+        relay_exit_endpoints: >-
+          {{
+            (relay_exit_endpoints | default([])) + [{
+              'name': item,
+              'tag': 'foreign-out-' ~ item,
+              'address': hostvars[item].ansible_host,
+              'inbound': hostvars[item].exit.xray.inbound.relay_link
+            }]
+          }}
+      loop: "{{ groups['exit'] }}"
+
+    - name: Project xray_relay role input
+      ansible.builtin.set_fact:
+        xray_relay:
+          global:
+            xray: "{{ global.xray }}"
+          config: "{{ xray_relay_config_defaults | combine(relay.xray, recursive=True) }}"
+          hysteria: "{{ xray_relay_hysteria_defaults | combine(relay.hysteria, recursive=True) }}"
+          clients: "{{ clients }}"
+          secrets:
+            relay: "{{ secrets.relay }}"
+            exit: "{{ secrets.exit }}"
+            relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
+            monitor_id: "{{ secrets.links.monitor.id }}"
+          metrics:
+            monitor_email: "{{ global.metrics.monitor_email }}"
+            allowed_ports:
+              - "{{ global.metrics.node_exporter.port }}"
+              - "{{ global.metrics.xray_exporter.port }}"
+              - "{{ relay.xray.metrics.port }}"
+          exit_endpoints: "{{ relay_exit_endpoints }}"
+
+    - name: Validate xray_relay input
+      ansible.builtin.include_tasks: "{{ ansible_root }}/roles/xray_relay/tasks/validate.yml"
+
+    - name: Assert every client has a unique non-empty name distinct from monitor_email
+      ansible.builtin.assert:
+        that:
+          - clients | selectattr('name', 'undefined') | list | length == 0
+          - clients | map(attribute='name') | reject('match', '^[A-Za-z0-9_.-]+$') | list | length == 0
+          - (clients | map(attribute='name') | list | unique | length) == (clients | length)
+          - (clients | map(attribute='id') | list | unique | length) == (clients | length)
+          - (clients | map(attribute='hy2_auth') | list | unique | length) == (clients | length)
+          - global.metrics.monitor_email not in (clients | map(attribute='name') | list)
+        fail_msg: >-
+          Dynamic client sync requires every client to have a unique valid name,
+          unique id and hy2_auth, and must not use reserved monitor email.
+
+  tasks:
+    - name: Create temporary staging directory on relay
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: xray-client-sync.
+      register: sync_tmpdir
+      check_mode: false
+
+    - name: Stage candidate config, helper script, and execute zero-restart sync
+      block:
+        - name: Upload xray_client_sync helper script
+          ansible.builtin.copy:
+            src: "{{ xray_sync_helper_src }}"
+            dest: "{{ sync_tmpdir.path }}/xray_client_sync.py"
+            mode: "0700"
+          check_mode: false
+
+        - name: Render candidate Xray relay config to temp file
+          ansible.builtin.template:
+            src: "{{ ansible_root }}/roles/xray_relay/templates/xray-relay.json.j2"
+            dest: "{{ sync_tmpdir.path }}/candidate.json"
+            mode: "0600"
+          diff: false
+          no_log: true
+          check_mode: false
+
+        - name: Guard against structural config drift outside managed clients
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ sync_tmpdir.path }}/xray_client_sync.py"
+              - check-drift
+              - --live
+              - "{{ xray_relay.global.xray.config_dir }}/config.json"
+              - --candidate
+              - "{{ sync_tmpdir.path }}/candidate.json"
+          changed_when: false
+          check_mode: false
+
+        - name: Compute live client diff against running Xray HandlerService
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ sync_tmpdir.path }}/xray_client_sync.py"
+              - sync
+              - --config
+              - "{{ sync_tmpdir.path }}/candidate.json"
+              - --server
+              - "{{ xray_relay.config.api.listen }}"
+              - --xray-bin
+              - /usr/local/bin/xray
+              - --monitor-email
+              - "{{ xray_relay.metrics.monitor_email }}"
+          register: sync_plan_cmd
+          changed_when: false
+          check_mode: false
+
+        - name: Show planned client sync diff (emails only)
+          ansible.builtin.debug:
+            msg: "{{ sync_plan_cmd.stdout | from_json }}"
+
+        - name: Apply client diff live via HandlerService (no Xray restart)
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ sync_tmpdir.path }}/xray_client_sync.py"
+              - sync
+              - --config
+              - "{{ sync_tmpdir.path }}/candidate.json"
+              - --server
+              - "{{ xray_relay.config.api.listen }}"
+              - --xray-bin
+              - /usr/local/bin/xray
+              - --monitor-email
+              - "{{ xray_relay.metrics.monitor_email }}"
+              - --apply
+          register: sync_apply_cmd
+          changed_when: (sync_apply_cmd.stdout | from_json).changed | bool
+          when: not ansible_check_mode
+
+        - name: Persist updated relay config.json to disk without restarting Xray
+          ansible.builtin.copy:
+            src: "{{ sync_tmpdir.path }}/candidate.json"
+            dest: "{{ xray_relay.global.xray.config_dir }}/config.json"
+            remote_src: true
+            mode: "0644"
+          diff: false
+          no_log: true
+          when: not ansible_check_mode
+      always:
+        - name: Remove temporary staging directory on relay
+          ansible.builtin.file:
+            path: "{{ sync_tmpdir.path }}"
+            state: absent
+          check_mode: false
+          when: sync_tmpdir.path is defined

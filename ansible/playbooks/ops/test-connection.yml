@@ -34,10 +34,17 @@
       ansible.builtin.assert:
         that:
           - "'relay-node' in hostvars"
-          - "'exit-node' in hostvars"
+          - groups['exit'] | default([]) | length >= 1
           - hostvars['relay-node'].ansible_host is defined
-          - hostvars['exit-node'].ansible_host is defined
-        fail_msg: "Inventory must define relay-node and exit-node with ansible_host."
+        fail_msg: "Inventory must define relay-node with ansible_host and at least one host in [exit]."
+
+    - name: Assert every exit host defines ansible_host
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].ansible_host is defined
+          - hostvars[item].ansible_host | length > 0
+        fail_msg: "Exit host `{{ item }}` must define ansible_host."
+      loop: "{{ groups['exit'] }}"
 
     - name: Load private clients
       ansible.builtin.include_vars:
@@ -127,22 +134,26 @@
           - systemctl
           - is-active
           - "{{ global.xray.service_name }}"
-      delegate_to: exit-node
+      delegate_to: "{{ item }}"
       vars:
         ansible_connection: ssh
+      loop: "{{ groups['exit'] }}"
       register: exit_xray_status
       changed_when: false
       failed_when: false
 
-    - name: Fail if exit Xray is not active
+    - name: Fail if any exit Xray is not active
       ansible.builtin.assert:
         that:
-          - exit_xray_status.stdout == 'active'
+          - item.stdout == 'active'
         fail_msg: >-
-          Exit Xray service is not active on exit-node
-          (rc={{ exit_xray_status.rc }},
-          stdout={{ exit_xray_status.stdout | trim }},
-          stderr={{ exit_xray_status.stderr | trim }}).
+          Exit Xray service is not active on {{ item.item }}
+          (rc={{ item.rc }},
+          stdout={{ item.stdout | trim }},
+          stderr={{ item.stderr | trim }}).
+      loop: "{{ exit_xray_status.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
   tasks:
     - block:

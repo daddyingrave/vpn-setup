@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TEXTFILE_DIR="/var/lib/node_exporter/textfile_collector"
+OUT_FILE="${TEXTFILE_DIR}/xray_online_ips.prom"
+XRAY_ENDPOINT="{{ prometheus_node_exporter.xray_online_collector.xray_endpoint }}"
+
+RAW_JSON="$(/usr/local/bin/xray api statsonlineiplist --server="${XRAY_ENDPOINT}" -all)"
+TMP_FILE="$(mktemp "${TEXTFILE_DIR}/.xray_online_ips.prom.XXXXXX")"
+trap 'rm -f "${TMP_FILE}"' EXIT
+
+{
+  printf '# HELP vpn_user_online_ips Distinct active client source IPs observed by Xray relay per user (synthetic identities filtered)\n'
+  printf '# TYPE vpn_user_online_ips gauge\n'
+  printf '%s\n' "${RAW_JSON}" | jq -r '
+    [ (.users // [])[]
+      | select((.email // "") != "" and .email != "homelab-monitor" and .email != "homelab-probe")
+      | {user: (.email | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"")), count: ((.ips // []) | length)}
+    ]
+    | (sort_by(.user)[] | "vpn_user_online_ips{user=\"" + .user + "\"} " + (.count | tostring)),
+      "# HELP vpn_user_online_total Number of non-synthetic VPN users with >= 1 active source IP",
+      "# TYPE vpn_user_online_total gauge",
+      "vpn_user_online_total " + (map(select(.count > 0)) | length | tostring)
+  '
+} > "${TMP_FILE}"
+
+chmod 0644 "${TMP_FILE}"
+mv -f "${TMP_FILE}" "${OUT_FILE}"

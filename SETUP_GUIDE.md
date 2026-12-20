@@ -129,27 +129,6 @@ If you use a different key path, set `ansible_ssh_private_key_file` and
 `bootstrap_public_key_file` in the inventory, or pass
 `-e bootstrap_public_key_file=/absolute/path/to/key.pub` during bootstrap.
 
-## Optional: Probe For A Whitelisted Relay IP
-
-`white-probe` can allocate and discard VMs in https://vds.selectel.ru/ until it finds an address contained
-in the `russia-mobile-internet-whitelist` submodule data.
-
-```bash
-cd white-probe
-cp .env.example .env
-# Fill VSCALE_TOKEN and VSCALE_SSH_KEY_NAME.
-# Add manually rejected whitelisted IPs to false-positive.txt if needed.
-go run . -max-attempts 20
-```
-
-`white-probe` reads `.env` automatically when run from the `white-probe/`
-directory. Exported shell variables still take precedence over `.env` values.
-The local `false-positive.txt` file is intentionally ignored by Git; use it for
-IP addresses that appear in the whitelist but fail manual testing.
-
-The helper is provider-specific. If you do not use that provider, allocate VMs
-manually and use the whitelist data only as reference material.
-
 ## Choose REALITY Targets
 
 Choose domains manually. Good candidates should support TLS 1.3 on port 443,
@@ -251,7 +230,6 @@ By default the initial login user is `root`.
 - `ansible/inventory*.ini` contains ignored local inventories for real environments.
 - `ansible/group_vars/` contains committed shared public configuration.
 - `ansible/local/<environment>/` contains private local operator data selected by inventory.
-- `white-probe/` contains an optional provider-specific relay IP helper.
 - `check-reality-target.sh` validates manually selected REALITY target domains.
 
 ## Private Local Files
@@ -340,6 +318,34 @@ cd ansible
 ansible-playbook playbooks/prepare/add-client.yml -i inventory_test.ini -e client_name=alice
 ```
 
+For secret-safe zero-restart `add` / `remove` / `rotate` on the relay (via Xray's
+loopback-only `HandlerService` on `127.0.0.1:10085`, both `client-in` and
+`hy2-in`), use:
+
+```bash
+cd ansible
+# 1. One-time relay deploy (if HandlerService was not yet enabled):
+ansible-playbook playbooks/deploy/relay.yml -i inventory_pro.ini
+
+# 2. Mutate clients.yml without printing secrets:
+ansible-playbook playbooks/prepare/manage-client.yml -i inventory_pro.ini -e client_action=add -e client_name=alice
+
+# 3. Sync relay in-memory users + config.json without restarting Xray, then publish Happ files:
+ansible-playbook playbooks/deploy/sync-clients.yml -i inventory_pro.ini
+ansible-playbook playbooks/deploy/sync-subscriptions.yml -i inventory_pro.ini -e print_subscription_for=alice
+```
+
+In Forgejo Actions, `.forgejo/workflows/manage-clients.yml` automates steps 2–3
+(with `dry_run` preview and vault-encrypted `clients.yml` commit to
+`vpn-infra-state`), and `.forgejo/workflows/deploy.yml` exposes `sync-clients`
+as a deployment target. `sync-clients.yml` refuses to run if any field outside
+`inbounds[client-in|hy2-in].settings.clients` differs from the running
+`config.json` — run `deploy/relay.yml` for structural changes (routing, certs,
+exit IPs, `xmux`, or `api.services`).
+
+Note that relay-to-exit `xmux` defaults to `max_concurrency: "16-32"` (mutually
+exclusive with `max_connections`).
+
 Generate client URI output with:
 
 ```bash
@@ -348,6 +354,17 @@ ansible-playbook playbooks/ops/generate-client-uri.yml -i inventory_test.ini
 ```
 
 ## Validation And Deployment
+
+### Forgejo Actions Naming Conventions
+
+The workflows under `.forgejo/workflows/` and helpers under `scripts/ci/` reference
+a few self-hosted Forgejo instance defaults — replace them to match your setup:
+
+- `vpn-ops`: Forgejo runner label executing CI, deploy, rotation, and client sync jobs.
+- `git.example.com/homelab/vpn-toolbox:stable`: runner container image containing Ansible, Xray, and Python.
+- `homelab/vpn-infra-state`: separate private repository holding encrypted `local/<env>/*`, inventories, `known_hosts`, `state/*.yml`, and `nodes.json`.
+- `vpn-state-bot`: Git author used by `scripts/ci/push-state.sh` (override via `VPN_STATE_BOT_NAME` / `VPN_STATE_BOT_EMAIL`).
+- `VPN_STATE_BOT_TOKEN`, `VPN_ANSIBLE_VAULT_PASSWORD`, `VPN_SSH_PRIVATE_KEY`: required Forgejo Actions secrets.
 
 Run local validation before deployment:
 
@@ -365,7 +382,7 @@ cd ansible
 ansible-playbook playbooks/ops/test-local-xray-matrix.yml -i inventory_test.ini
 ```
 
-The first run downloads the Happ compatibility anchor version `v26.3.27` and
+The first run downloads the pinned anchor version `v26.9.9` and
 the configured `global.xray.version` into `ansible/.cache/xray-matrix` for the
 detected local platform. Later runs reuse verified cached binaries. The playbook
 renders the main relay, exit, and shared test-client templates with local

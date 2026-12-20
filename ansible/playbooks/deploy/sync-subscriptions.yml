@@ -1,0 +1,204 @@
+---
+- import_playbook: ../common/require-explicit-inventory.yml
+
+- name: Subscriptions - fast sync of static Happ subscription payloads (no apt/nginx/ufw)
+  hosts: subscriptions
+  become: true
+  pre_tasks:
+    - name: Define Ansible project root
+      ansible.builtin.set_fact:
+        ansible_root: "{{ ansible_config_file | dirname }}"
+
+    - name: Load private secrets
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_secrets_file }}"
+
+    - name: Load private clients
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_clients_file }}"
+
+    - name: Load private subscription data
+      ansible.builtin.include_vars:
+        file: "{{ ansible_root }}/{{ private_subscription_file }}"
+
+    - name: Assert subscription tier is defined by inventory
+      ansible.builtin.assert:
+        that:
+          - subscription_tier is defined
+          - subscription_tier | length > 0
+          - (subscriptions.app.profile_title ~ ' (' ~ subscription_tier ~ ')') | length <= 25
+        fail_msg: >-
+          Inventory `[all:vars]` must define subscription_tier, and the final
+          Happ profile title must be 25 characters or fewer.
+
+    - name: Assert single relay host exists
+      ansible.builtin.assert:
+        that:
+          - groups['relay'] | length == 1
+          - hostvars[groups['relay'][0]].ansible_host is defined
+        fail_msg: "Subscriptions sync requires exactly one relay host with ansible_host."
+
+    - name: Read Happ routing rules
+      ansible.builtin.set_fact:
+        happ_routing_b64: "{{ lookup('file', ansible_root + '/roles/happ_subscriptions/files/' + subscriptions.app.route_file) | b64encode }}"
+
+    - name: Build shared client URI entries
+      ansible.builtin.include_tasks: "{{ ansible_root }}/playbooks/common/build-client-uris.yml"
+      vars:
+        relay: "{{ hostvars[groups['relay'][0]].relay }}"
+        relay_address: "{{ hostvars[groups['relay'][0]].ansible_host }}"
+        subscriptions_domain: "{{ subscription_domain }}"
+
+    - name: Project happ_subscriptions role input
+      ansible.builtin.set_fact:
+        happ_subscriptions:
+          nginx: "{{ subscriptions.nginx | combine({'service_name': 'nginx'}) }}"
+          cloudflare: "{{ subscriptions.cloudflare }}"
+          client_uri_entries: "{{ client_uri_entries }}"
+          profile_update_interval_hours: "{{ subscriptions.app.profile_update_interval_hours | int }}"
+          profile_title: "{{ subscriptions.app.profile_title }} ({{ subscription_tier }})"
+          routing_b64: "{{ happ_routing_b64 }}"
+          local_render_dir: "{{ ansible_root }}/rendered/happ_subs"
+          web_root: "/var/www/happ"
+          subscription_dir: "/var/www/happ/sub"
+          domain: "{{ subscription_domain }}"
+
+    - name: Validate happ_subscriptions input
+      ansible.builtin.include_tasks: "{{ ansible_root }}/roles/happ_subscriptions/tasks/validate.yml"
+
+  tasks:
+    - name: Create local staging directory for subscription tarball
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: happ-subs-sync.
+      delegate_to: localhost
+      become: false
+      register: sub_local_tmpdir
+      check_mode: false
+
+    - name: Render, bundle, upload, and prune subscription files
+      block:
+        - name: Ensure local render subdirectory exists
+          ansible.builtin.file:
+            path: "{{ sub_local_tmpdir.path }}/sub"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+          become: false
+          check_mode: false
+
+        - name: Render Happ subscription files locally
+          ansible.builtin.template:
+            src: "{{ ansible_root }}/roles/happ_subscriptions/templates/happ-sub.json.j2"
+            dest: "{{ sub_local_tmpdir.path }}/sub/{{ client_subscription.subscription_hash }}"
+            mode: "0644"
+          loop: "{{ happ_subscriptions.client_uri_entries }}"
+          loop_control:
+            loop_var: client_subscription
+            label: "{{ client_subscription.name }}"
+          delegate_to: localhost
+          become: false
+          diff: false
+          no_log: true
+          check_mode: false
+
+        - name: Pack subscription files into a single tarball
+          ansible.builtin.command:
+            argv:
+              - sh
+              - -c
+              - "cd \"$2\" && tar -czf \"$1\" -- *"
+              - _
+              - "{{ sub_local_tmpdir.path }}/subs.tar.gz"
+              - "{{ sub_local_tmpdir.path }}/sub"
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          check_mode: false
+
+        - name: Ensure remote subscription directory exists before extract
+          ansible.builtin.file:
+            path: "{{ happ_subscriptions.subscription_dir }}"
+            state: directory
+            owner: www-data
+            group: www-data
+            mode: "0755"
+
+        - name: Upload and extract subscription tarball in one round-trip
+          ansible.builtin.unarchive:
+            src: "{{ sub_local_tmpdir.path }}/subs.tar.gz"
+            dest: "{{ happ_subscriptions.subscription_dir }}"
+            owner: www-data
+            group: www-data
+            extra_opts:
+              - --no-same-owner
+          when: not ansible_check_mode
+
+        - name: Ensure remote subscription directory permissions are 0755
+          ansible.builtin.file:
+            path: "{{ happ_subscriptions.subscription_dir }}"
+            state: directory
+            owner: www-data
+            group: www-data
+            mode: "0755"
+
+        - name: Ensure remote subscription files are readable (0644)
+          ansible.builtin.find:
+            paths: "{{ happ_subscriptions.subscription_dir }}"
+            file_type: file
+          register: existing_sub_files
+
+        - name: Assert subscription directory is traversable (0755)
+          ansible.builtin.stat:
+            path: "{{ happ_subscriptions.subscription_dir }}"
+          register: sub_dir_stat
+
+        - name: Fail if subscription directory permissions are broken
+          ansible.builtin.assert:
+            that:
+              - sub_dir_stat.stat.isdir
+              - sub_dir_stat.stat.mode == '0755'
+            fail_msg: "Subscription directory {{ happ_subscriptions.subscription_dir }} must remain 0755."
+          when: not ansible_check_mode
+
+        - name: Set 0644 permissions on extracted subscription files
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            owner: www-data
+            group: www-data
+            mode: "0644"
+          loop: "{{ existing_sub_files.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          when:
+            - not ansible_check_mode
+            - item.mode != '0644' or item.pw_name != 'www-data' or item.gr_name != 'www-data'
+            - item.path | basename in (happ_subscriptions.client_uri_entries | map(attribute='subscription_hash') | list)
+
+        - name: Remove orphaned subscription files on the server
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          loop: "{{ existing_sub_files.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          when: item.path | basename not in (happ_subscriptions.client_uri_entries | map(attribute='subscription_hash') | list)
+
+        - name: Print subscription URL for target client
+          ansible.builtin.debug:
+            msg: >-
+              Subscription URL for {{ print_subscription_for }}:
+              {{ (client_uri_entries | selectattr('name', 'equalto', print_subscription_for) | map(attribute='subscription_uri') | first) }}
+          when:
+            - print_subscription_for is defined
+            - print_subscription_for | length > 0
+            - not ansible_check_mode
+      always:
+        - name: Remove local staging directory
+          ansible.builtin.file:
+            path: "{{ sub_local_tmpdir.path }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          check_mode: false
+          when: sub_local_tmpdir.path is defined

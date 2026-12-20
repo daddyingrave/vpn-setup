@@ -44,8 +44,9 @@
     - name: Assert client does not already exist
       ansible.builtin.assert:
         that:
+          - client_name != global.metrics.monitor_email
           - client_name not in (clients | selectattr('name', 'defined') | map(attribute='name') | list)
-        fail_msg: "Client `{{ client_name }}` already exists."
+        fail_msg: "Client `{{ client_name }}` already exists or uses the reserved monitor email `{{ global.metrics.monitor_email }}`."
 
   tasks:
     - name: Select UUIDv7-capable local Python
@@ -55,8 +56,7 @@
       ansible.builtin.command:
         argv:
           - "{{ uuid7_python_bin }}"
-          - -c
-          - "import uuid; print(uuid.uuid7())"
+          - "{{ ansible_root }}/../scripts/gen_uuid7.py"
       register: generated_client_uuid
       changed_when: false
 

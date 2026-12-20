@@ -2,7 +2,22 @@
 {% set gx = xe['global']['xray'] -%}
 {% set inb = xe['config']['inbound']['relay_link'] -%}
 {% set sx = xe['secrets'] -%}
+{% set mon = xe['metrics'] -%}
 {
+  "api": {
+    "tag": "api",
+    "services": ["StatsService"],
+    "listen": "{{ xe.config.api.listen }}"
+  },
+  "stats": {},
+  "policy": {
+    "system": {
+      "statsInboundUplink": true,
+      "statsInboundDownlink": true,
+      "statsOutboundUplink": true,
+      "statsOutboundDownlink": true
+    }
+  },
   "log": {
     "access": "{{ gx.log.access }}",
     "error": "{{ gx.log.error }}",
@@ -20,14 +35,21 @@
         "clients": [
           {
             "id": "{{ sx['relay_to_exit_id'] }}",
-            "email": "relay-link",
-            "flow": "{{ inb.flow }}"
+            "email": "relay-link"
+          },
+          {
+            "id": "{{ sx['monitor_id'] }}",
+            "email": "{{ mon.monitor_email }}"
           }
         ],
         "decryption": "none"
       },
       "streamSettings": {
-        "network": "tcp",
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "{{ inb.xhttp.path }}",
+          "mode": "{{ inb.xhttp.mode }}"
+        },
         "security": "reality",
         "realitySettings": {
           "target": "{{ inb.reality.target }}",
@@ -51,6 +73,23 @@
       "settings": {{ xe.config.outbound.direct.settings | to_json }}
     },
     {
+      "tag": "loopback-metrics",
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [
+          {
+            "action": "allow",
+            "network": "tcp",
+            "ip": ["127.0.0.1"],
+            "port": "{{ mon.allowed_ports | join(',') }}"
+          },
+          {
+            "action": "block"
+          }
+        ]
+      }
+    },
+    {
       "tag": "block",
       "protocol": "blackhole"
     }
@@ -58,6 +97,27 @@
   "routing": {
     "domainStrategy": "AsIs",
     "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["relay-in"],
+        "user": ["{{ mon.monitor_email }}"],
+        "ip": ["127.0.0.1/32"],
+        "port": "{{ mon.allowed_ports | join(',') }}",
+        "outboundTag": "loopback-metrics"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["relay-in"],
+        "user": ["{{ mon.monitor_email }}"],
+        "outboundTag": "block"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["relay-in"],
+        "ip": ["127.0.0.1/32"],
+        "port": "{{ mon.allowed_ports | join(',') }}",
+        "outboundTag": "block"
+      },
       {
         "type": "field",
         "inboundTag": ["relay-in"],

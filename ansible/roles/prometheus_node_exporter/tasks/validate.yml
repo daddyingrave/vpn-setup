@@ -1,0 +1,12 @@
+---
+- name: Assert prometheus_node_exporter input
+  ansible.builtin.assert:
+    that:
+      - prometheus_node_exporter is mapping
+      - prometheus_node_exporter.version | length > 0
+      - prometheus_node_exporter.listen is search('^127\\.0\\.0\\.1:[0-9]+$')
+      - prometheus_node_exporter.sha256.amd64 | length == 64
+      - prometheus_node_exporter.sha256.arm64 | length == 64
+      - ansible_facts.architecture in ['x86_64', 'aarch64', 'arm64']
+      - not (prometheus_node_exporter.xray_online_collector.enabled | default(false) | bool) or ((prometheus_node_exporter.xray_online_collector.xray_endpoint | default('') | length) > 0)
+    fail_msg: "prometheus_node_exporter requires version, 127.0.0.1 listen address, sha256 checksums, x86_64/arm64 architecture, and xray_endpoint when xray_online_collector is enabled."

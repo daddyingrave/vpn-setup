@@ -36,3 +36,4 @@
   loop: "{{ happ_subscriptions.client_uri_entries }}"
   loop_control:
     label: "{{ item.name }}"
+  no_log: true

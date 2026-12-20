@@ -8,8 +8,8 @@
   copy:
     src: "{{ inventory_dir }}/{{ private_secrets_file | dirname }}/hysteria_cert.pem"
     dest: "{{ xray_relay.hysteria.tls.cert }}"
-    owner: nobody
-    group: nogroup
+    owner: xray
+    group: xray
     mode: "0600"
   notify: restart xray relay
 
@@ -17,8 +17,8 @@
   copy:
     src: "{{ inventory_dir }}/{{ private_secrets_file | dirname }}/hysteria_key.pem"
     dest: "{{ xray_relay.hysteria.tls.key }}"
-    owner: nobody
-    group: nogroup
+    owner: xray
+    group: xray
     mode: "0600"
   notify: restart xray relay
 

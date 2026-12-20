@@ -50,7 +50,9 @@ It is responsible for:
 - authenticating end clients
 - terminating the client-facing transport
 - exposing both the standard and fallback client entry paths
-- forwarding all proxied traffic to the exit node
+- balancing proxied traffic across one or more foreign exit nodes via `burstObservatory` (`GET` payload probes) and `exit-balancer`
+- isolating loopback telemetry (`node_exporter`, `xray-exporter`, Xray `/debug/vars`) to the dedicated `homelab-monitor` identity and exporting per-user concurrent IP counts (`vpn_user_online_ips`, `vpn_user_online_total`) via `node_exporter`'s textfile collector (`xray-online-metrics.timer`) without persisting client IPs
+- enabling `fq` packet scheduling and TCP `bbr` congestion control on relay/exit nodes via `xray_install`
 - applying any relay-side transport shaping used for the relay-to-exit leg
 
 ### Exit
@@ -71,6 +73,7 @@ The subscriptions node is a separate delivery component.
 It is responsible for:
 
 - serving subscription content over HTTPS through Cloudflare
+- exposing a non-secret `GET /health` endpoint returning `200` for synthetic monitoring without exposing `/sub/*` URLs
 - rendering one subscription payload per client
 - distributing plain client connection data and routing payloads
 - rejecting direct origin access from non-Cloudflare sources
@@ -111,20 +114,21 @@ The important parts of the repository are:
 - `ansible/local/<environment>/`: private local artifacts selected by inventory
 - `ansible/roles/xray_relay/`: relay Xray config and host-side tasks
 - `ansible/roles/xray_exit/`: exit Xray config and host-side tasks
+- `ansible/roles/prometheus_node_exporter/` and `ansible/roles/xray_exporter/`: loopback-only telemetry exporters on relay and exit nodes
 - `ansible/roles/happ_subscriptions/`: subscription server deployment and rendered subscription content
 - `ansible/roles/xray_install/`: Xray installation and service setup
 - `ansible/roles/xray_verify/`: service health checks
 - `ansible/playbooks/prepare/`: local create-if-missing private artifact helpers
 - `ansible/playbooks/deploy/`: deployment entry points
 - `ansible/playbooks/ops/`: rendering, validation, and operator utilities
-- `white-probe/`: optional provider-specific helper for finding or allocating a relay VM whose IP is present in whitelist data
+- `scripts/rotation/`: Python automation modules and CLIs (`rotate_exit.py`, `render_nodes_json.py`) driving approval-gated exit rotation and `nodes.json` generation
+- `.forgejo/workflows/`: Forgejo Actions CI/CD and approval-gated rotation pipelines (`validate.yml`, `deploy.yml`, `rotate-exit.yml`) targeting the `vpn-ops` runner (`deploy.yml` and `rotate-exit.yml` accept an `environment` input: `test` vs `production`, defaulting to `test`, separating `inventory_test.ini`/`local/test/*`/`state/test.yml`/`nodes.test.json` from `inventory_pro.ini`/`local/production/*`/`state/production.yml`/`nodes.json`)
 - `check-reality-target.sh`: deterministic validator for user-selected REALITY target domains
 
 ## Setup Helpers
 
 The repository includes helper tooling for setup, not for runtime proxy traffic:
 
-- `white-probe/`: optional provider-specific helper for finding or allocating a relay VM whose IP is present in whitelist data.
 - `russia-mobile-internet-whitelist`: external whitelist data expected as a Git submodule in the public repository.
 - `check-reality-target.sh`: deterministic validator for user-selected REALITY target domains.
 

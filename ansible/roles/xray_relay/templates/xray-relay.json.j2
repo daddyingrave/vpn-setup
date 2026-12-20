@@ -4,20 +4,43 @@
 {% set out = xr['config']['outbound']['exit_link'] -%}
 {% set hy = xr['hysteria'] -%}
 {% set sx = xr['secrets'] -%}
-{% set ep = xr['exit_endpoint'] -%}
+{% set eps = xr['exit_endpoints'] -%}
+{% set mon = xr['metrics'] -%}
 {
   "api": {
     "tag": "api",
-    "services": ["StatsService"],
+    "services": ["StatsService", "HandlerService"],
     "listen": "{{ xr.config.api.listen }}"
+  },
+  "metrics": {
+    "tag": "{{ xr.config.metrics.tag }}",
+    "listen": "{{ xr.config.metrics.listen }}"
+  },
+  "burstObservatory": {
+    "subjectSelector": ["foreign-out-"],
+    "pingConfig": {
+      "destination": "{{ xr.config.burst_observatory.destination }}",
+      "connectivity": "",
+      "interval": "{{ xr.config.burst_observatory.interval }}",
+      "sampling": {{ xr.config.burst_observatory.sampling }},
+      "timeout": "{{ xr.config.burst_observatory.timeout }}",
+      "httpMethod": "{{ xr.config.burst_observatory.http_method }}"
+    }
   },
   "stats": {},
   "policy": {
     "levels": {
       "0": {
         "statsUserUplink": true,
-        "statsUserDownlink": true
+        "statsUserDownlink": true,
+        "statsUserOnline": true
       }
+    },
+    "system": {
+      "statsInboundUplink": true,
+      "statsInboundDownlink": true,
+      "statsOutboundUplink": true,
+      "statsOutboundDownlink": true
     }
   },
   "log": {
@@ -41,8 +64,12 @@
 {% if client.name %}
             ,"email": "{{ client.name }}"
 {% endif %}
-          }{{ "," if not loop.last else "" }}
+          },
 {% endfor %}
+          {
+            "id": "{{ sx['monitor_id'] }}",
+            "email": "{{ mon.monitor_email }}"
+          }
         ],
         "decryption": "none"
       },
@@ -109,9 +136,9 @@
     }
   ],
   "outbounds": [
-{% if out.fragment.enabled %}
+{% for ep in eps %}
     {
-      "tag": "foreign-out",
+      "tag": "{{ ep.tag }}",
       "protocol": "vless",
       "settings": {
         "vnext": [
@@ -121,15 +148,30 @@
             "users": [
               {
                 "id": "{{ sx['relay_to_exit_id'] }}",
-                "encryption": "none",
-                "flow": "{{ out.flow }}"
+                "encryption": "none"
               }
             ]
           }
         ]
       },
       "streamSettings": {
-        "network": "tcp",
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "{{ ep.inbound.xhttp.path }}",
+          "mode": "{{ out.xhttp.mode }}",
+          "extra": {
+            "xmux": {
+{% if out.xhttp.xmux.max_concurrency is defined %}
+              "maxConcurrency": {{ out.xhttp.xmux.max_concurrency | to_json }},
+{% elif out.xhttp.xmux.max_connections is defined %}
+              "maxConnections": {{ out.xhttp.xmux.max_connections | to_json }},
+{% endif %}
+              "hMaxRequestTimes": {{ out.xhttp.xmux.h_max_request_times | to_json }},
+              "hMaxReusableSecs": {{ out.xhttp.xmux.h_max_reusable_secs | to_json }},
+              "hKeepAlivePeriod": {{ out.xhttp.xmux.h_keep_alive_period | to_json }}
+            }
+          }
+        },
         "security": "reality",
         "realitySettings": {
           "serverName": "{{ ep.inbound.reality.primary_server_name }}",
@@ -138,56 +180,27 @@
           "fingerprint": "chrome"{% if ep.inbound.mldsa65.enabled %},
           "mldsa65Verify": "{{ sx['exit']['xray']['mldsa65']['verify'] }}"
 {% endif %}
-        },
-        "sockopt": {
-          "dialerProxy": "fragment-out"
         }
       }
     },
+{% endfor %}
     {
-      "tag": "fragment-out",
+      "tag": "loopback-metrics",
       "protocol": "freedom",
       "settings": {
-        "fragment": {
-          "packets": "{{ out.fragment.packets }}",
-          "length": "{{ out.fragment.length }}",
-          "interval": "{{ out.fragment.interval }}"
-        }
-      }
-    }
-{% else %}
-    {
-      "tag": "foreign-out",
-      "protocol": "vless",
-      "settings": {
-        "vnext": [
+        "finalRules": [
           {
-            "address": "{{ ep.address }}",
-            "port": {{ ep.inbound.port }},
-            "users": [
-              {
-                "id": "{{ sx['relay_to_exit_id'] }}",
-                "encryption": "none",
-                "flow": "{{ out.flow }}"
-              }
-            ]
+            "action": "allow",
+            "network": "tcp",
+            "ip": ["127.0.0.1"],
+            "port": "{{ mon.allowed_ports | join(',') }}"
+          },
+          {
+            "action": "block"
           }
         ]
-      },
-      "streamSettings": {
-        "network": "tcp",
-        "security": "reality",
-        "realitySettings": {
-          "serverName": "{{ ep.inbound.reality.primary_server_name }}",
-          "password": "{{ sx['exit']['xray']['reality']['public_key'] }}",
-          "shortId": "{{ sx['exit']['xray']['reality']['short_ids'][0] }}",
-          "fingerprint": "chrome"{% if ep.inbound.mldsa65.enabled %},
-          "mldsa65Verify": "{{ sx['exit']['xray']['mldsa65']['verify'] }}"
-{% endif %}
-        }
       }
-    }
-{% endif %},
+    },
     {
       "tag": "block",
       "protocol": "blackhole"
@@ -195,7 +208,46 @@
   ],
   "routing": {
     "domainStrategy": "AsIs",
+    "balancers": [
+      {
+        "tag": "exit-balancer",
+        "selector": ["foreign-out-"],
+        "strategy": {
+          "type": "leastPing"
+        },
+        "fallbackTag": "{{ eps[-1].tag }}"
+      }
+    ],
     "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["client-in"],
+        "user": ["{{ mon.monitor_email }}"],
+        "ip": ["127.0.0.1/32"],
+        "port": "{{ mon.allowed_ports | join(',') }}",
+        "outboundTag": "loopback-metrics"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["client-in"],
+        "user": ["{{ mon.monitor_email }}"],
+        "outboundTag": "block"
+      },
+      {
+        "type": "field",
+        "inboundTag": ["client-in", "hy2-in"],
+        "ip": ["127.0.0.1/32"],
+        "port": "{{ mon.allowed_ports | join(',') }}",
+        "outboundTag": "block"
+      },
+{% if xr.config.routing.blocked_private_cidrs | length > 0 %}
+      {
+        "type": "field",
+        "inboundTag": ["client-in", "hy2-in"],
+        "ip": {{ xr.config.routing.blocked_private_cidrs | to_json }},
+        "outboundTag": "block"
+      },
+{% endif %}
       {
         "type": "field",
         "inboundTag": ["client-in", "hy2-in"],
@@ -205,7 +257,7 @@
       {
         "type": "field",
         "inboundTag": ["client-in", "hy2-in"],
-        "outboundTag": "foreign-out"
+        "balancerTag": "exit-balancer"
       }
     ]
   }

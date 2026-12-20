@@ -1,7 +1,0 @@
-# Local false-positive IPs for white-probe.
-#
-# Add one IP address per line when an address is present in the whitelist
-# data but fails your manual connectivity test.
-#
-# Example:
-# 203.0.113.10

@@ -11,6 +11,16 @@
       inbound:
         vless:
           listen: "0.0.0.0"
+      routing:
+        blocked_private_cidrs:
+          - "127.0.0.0/8"
+          - "10.0.0.0/8"
+          - "172.16.0.0/12"
+          - "192.168.0.0/16"
+          - "169.254.0.0/16"
+          - "::1/128"
+          - "fc00::/7"
+          - "fe80::/10"
     xray_relay_hysteria_defaults:
       listen: "0.0.0.0"
   pre_tasks:
@@ -26,12 +36,34 @@
       ansible.builtin.include_vars:
         file: "{{ ansible_root }}/{{ private_clients_file }}"
 
-    - name: Assert single exit host exists
+    - name: Assert at least one exit host exists
       ansible.builtin.assert:
         that:
-          - groups['exit'] | length == 1
-          - hostvars[groups['exit'][0]].ansible_host is defined
-        fail_msg: "Relay deployment requires exactly one exit host with ansible_host."
+          - groups['exit'] | default([]) | length >= 1
+        fail_msg: "Relay deployment requires at least one exit host."
+
+    - name: Assert every exit host defines ansible_host and relay_link
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].ansible_host is defined
+          - hostvars[item].ansible_host | length > 0
+          - hostvars[item].exit is defined
+          - hostvars[item].exit.xray.inbound.relay_link is defined
+        fail_msg: "Exit host `{{ item }}` must define ansible_host and exit.xray.inbound.relay_link."
+      loop: "{{ groups['exit'] }}"
+
+    - name: Build relay exit endpoints list
+      ansible.builtin.set_fact:
+        relay_exit_endpoints: >-
+          {{
+            (relay_exit_endpoints | default([])) + [{
+              'name': item,
+              'tag': 'foreign-out-' ~ item,
+              'address': hostvars[item].ansible_host,
+              'inbound': hostvars[item].exit.xray.inbound.relay_link
+            }]
+          }}
+      loop: "{{ groups['exit'] }}"
 
     - name: Project xray_relay role input
       ansible.builtin.set_fact:
@@ -45,11 +77,14 @@
             relay: "{{ secrets.relay }}"
             exit: "{{ secrets.exit }}"
             relay_to_exit_id: "{{ secrets.links.relay_to_exit.id }}"
-          exit_endpoint:
-            address: "{{ hostvars[groups['exit'][0]].ansible_host }}"
-            inbound: "{{ hostvars[groups['exit'][0]].exit.xray.inbound.relay_link }}"
+            monitor_id: "{{ secrets.links.monitor.id }}"
+          metrics:
+            monitor_email: "{{ global.metrics.monitor_email }}"
+            allowed_ports:
+              - "{{ global.metrics.node_exporter.port }}"
+              - "{{ global.metrics.xray_exporter.port }}"
+              - "{{ relay.xray.metrics.port }}"
+          exit_endpoints: "{{ relay_exit_endpoints }}"
 
   roles:
     - xray_relay
-    - role: xray_monitor
-      when: relay.monitor.enabled | bool
